@@ -73,7 +73,7 @@ impl Entry {
     }
 
     /// What this entry adds to the totals of its parent.
-    fn contribution(&self) -> (u64, u64) {
+    pub(crate) fn contribution(&self) -> (u64, u64) {
         if self.counted_elsewhere {
             (0, 0)
         } else {

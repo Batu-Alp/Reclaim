@@ -6,6 +6,8 @@ mod history;
 mod settings;
 mod state;
 
+use tauri::Emitter;
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -14,6 +16,13 @@ fn main() {
             let folder = settings::folder(app.handle())?;
             settings::Settings::load(&folder).apply(app.handle());
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // The web page cannot tell on its own that it is minimized.
+            // A minimized window has no size.
+            if let tauri::WindowEvent::Resized(size) = event {
+                let _ = window.emit("minimized", size.width == 0 || size.height == 0);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::load_settings,
@@ -24,6 +33,7 @@ fn main() {
             commands::cancel_scan,
             commands::query_entries,
             commands::folder_trail,
+            commands::treemap,
             commands::skipped_locations,
             commands::load_suggestions,
             commands::prepare_deletion,

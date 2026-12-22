@@ -375,6 +375,30 @@ mod tests {
     }
 
     #[test]
+    fn folders_around_an_excluded_folder_stay() {
+        let dir = test_folder();
+        write(&dir.path().join(r"parent\sub\skip\unseen.txt"), "unseen");
+        write(&dir.path().join(r"parent\other\a.txt"), "a");
+        let skip = dir.path().join(r"parent\sub\skip");
+        let options = ScanOptions {
+            excluded: vec![skip.clone()],
+        };
+        let scan = scan(dir.path(), &options, &CancelToken::new(), |_| {}).unwrap();
+        let known = KnownPaths::default();
+        let protection = ProtectionMap::new(&scan.tree, &HashSet::new(), &known);
+        for path in [r"parent\sub\skip", r"parent\sub", "parent"] {
+            let path = dir.path().join(path);
+            let id = scan.tree.find(&path).unwrap();
+            assert!(protection.blocks_deletion(id).is_some(), "{path:?}");
+            let result = move_item(&scan, &path, &known);
+            assert_eq!(result, Err(LeftReason::Protected), "{path:?}");
+        }
+        assert!(skip.join("unseen.txt").exists());
+        let other = scan.tree.find(&dir.path().join(r"parent\other")).unwrap();
+        assert_eq!(protection.blocks_deletion(other), None);
+    }
+
+    #[test]
     fn a_folder_replaced_by_a_link_is_not_followed() {
         let dir = test_folder();
         let (real, other) = (dir.path().join("real"), dir.path().join("other"));

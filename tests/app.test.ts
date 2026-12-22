@@ -9,6 +9,10 @@ let app: VueApp;
 let host: HTMLElement;
 let calls: string[];
 let savedSettings: ReturnType<typeof installMock>["savedSettings"];
+let lastExcluded: ReturnType<typeof installMock>["lastExcluded"];
+
+const defaults = { language: null, theme: "system", snow: false, excluded: [] } as const;
+const english = { ...defaults, language: "en", excluded: [] } as const;
 
 const text = () => host.textContent ?? "";
 const see = (expected: string) => vi.waitFor(() => expect(text()).toContain(expected));
@@ -31,7 +35,7 @@ function choose(name: string, value: string) {
 }
 
 function start(scanMs = 20) {
-  ({ calls, savedSettings } = installMock(scanMs));
+  ({ calls, savedSettings, lastExcluded } = installMock(scanMs));
   app = createApp(App);
   app.mount(host);
 }
@@ -45,7 +49,7 @@ async function openResults() {
 }
 
 beforeEach(() => {
-  settings.value = { language: "en", theme: "system" };
+  settings.value = { ...english, excluded: [] };
   host = document.body.appendChild(document.createElement("div"));
 });
 
@@ -150,7 +154,7 @@ it("changes language and theme at once and remembers them", async () => {
   pick("language", "tr");
   await see("Tema");
   pick("theme", "dark");
-  await vi.waitFor(() => expect(savedSettings()).toEqual({ language: "tr", theme: "dark" }));
+  await vi.waitFor(() => expect(savedSettings()).toMatchObject({ language: "tr", theme: "dark" }));
   expect(document.documentElement.dataset.theme).toBe("dark");
   expect(document.documentElement.lang).toBe("tr");
 
@@ -159,14 +163,14 @@ it("changes language and theme at once and remembers them", async () => {
   await vi.waitFor(() => expect(host.querySelector("dialog")).toBeNull());
   expect(text()).toContain("Program Files");
 
-  settings.value = { language: "en", theme: "system" };
+  settings.value = { ...english, excluded: [] };
   await initSettings();
-  expect(settings.value).toEqual({ language: "tr", theme: "dark" });
+  expect(settings.value).toMatchObject({ language: "tr", theme: "dark" });
 });
 
 it("follows the system language until one is chosen", async () => {
   const language = vi.spyOn(navigator, "language", "get").mockReturnValue("tr-TR");
-  settings.value = { language: null, theme: "system" };
+  settings.value = { ...defaults, excluded: [] };
   start();
   await see("Alanı ne kaplıyor?");
   language.mockRestore();
@@ -289,4 +293,78 @@ it("keeps the dialog open until the move has finished", async () => {
   dialog.close();
   expect(dialog.open).toBe(true);
   await see("Moved to the Recycle Bin");
+});
+
+it("opens folders by clicking on the map", async () => {
+  // The test browser has no layout, so the map gets its size from here.
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private callback: (entries: object[]) => void) {}
+      observe(element: Element) {
+        observe(element);
+        this.callback([{ contentRect: { width: 800, height: 400 } }]);
+      }
+      disconnect() {}
+    },
+  );
+  await openResults();
+  button("Map").click();
+  await vi.waitFor(() => expect(host.querySelector(".map canvas")).not.toBeNull());
+  await vi.waitFor(() => expect(calls).toContain("treemap"));
+  const canvas = host.querySelector(".map canvas")!;
+  const send = (type: string) => {
+    const event = new MouseEvent(type, { bubbles: true });
+    Object.defineProperties(event, { offsetX: { value: 40 }, offsetY: { value: 8 } });
+    canvas.dispatchEvent(event);
+  };
+  // The largest folder is always at the top left.
+  await vi.waitFor(() => {
+    send("pointermove");
+    expect(host.querySelector(".tooltip")).not.toBeNull();
+  });
+  await see("Click to open Program Files");
+  expect(host.querySelector(".tooltip")!.textContent).toContain("38.0 GB");
+  send("click");
+  await vi.waitFor(() => expect(host.querySelectorAll(".trail li")).toHaveLength(2));
+  await see("Nothing in here takes up space.");
+
+  // Nothing can be selected for deletion here, and the list opens the same folder.
+  expect(checkboxes()).toHaveLength(0);
+  button("List").click();
+  await see("This folder is empty");
+  vi.unstubAllGlobals();
+});
+
+it("leaves excluded folders out of the next scan", async () => {
+  start();
+  button("Settings").click();
+  await see("Excluded folders");
+  button("Add folder…").click();
+  await vi.waitFor(() => expect(savedSettings().excluded).toEqual(["C:\\Users"]));
+  // Adding it again changes nothing.
+  button("Add folder…").click();
+  await vi.waitFor(() => expect(calls.filter((c) => c === "pick_folder")).toHaveLength(2));
+  expect(host.querySelectorAll(".excluded li")).toHaveLength(1);
+  button("Done").click();
+  button("Scan C:\\").click();
+  await see("Excluded folders not included here: 1");
+  expect(text()).toContain("in the folders you excluded");
+  expect(lastExcluded()).toEqual(["C:\\Users"]);
+
+  button("Settings").click();
+  await vi.waitFor(() => expect(host.querySelector(".excluded")).not.toBeNull());
+  button("Remove C:\\Users").click();
+  await vi.waitFor(() => expect(savedSettings().excluded).toEqual([]));
+});
+
+it("snows only when it is turned on", async () => {
+  start();
+  expect(host.querySelector(".snow")).toBeNull();
+  button("Settings").click();
+  await see("Let it snow");
+  host.querySelector<HTMLInputElement>("input[name=snow]")!.click();
+  await vi.waitFor(() => expect(host.querySelector(".snow")).not.toBeNull());
+  await vi.waitFor(() => expect(savedSettings().snow).toBe(true));
 });

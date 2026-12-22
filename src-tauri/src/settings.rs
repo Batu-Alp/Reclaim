@@ -30,6 +30,9 @@ pub struct Settings {
     /// `None` until the user picks one, which means the Windows language.
     pub language: Option<Language>,
     pub theme: Theme,
+    pub snow: bool,
+    /// Folders that scans leave out.
+    pub excluded: Vec<String>,
 }
 
 impl Settings {
@@ -75,6 +78,8 @@ mod tests {
         let settings = Settings {
             language: Some(Language::Tr),
             theme: Theme::Dark,
+            snow: true,
+            excluded: vec![r"C:\Çok özel".into()],
         };
         Settings::default().save(&folder).unwrap();
         settings.save(&folder).unwrap();
@@ -92,5 +97,6 @@ mod tests {
         write(r#"{ "theme": "light", "fromANewerVersion": 1 }"#);
         let loaded = Settings::load(dir.path());
         assert_eq!((loaded.language, loaded.theme), (None, Theme::Light));
+        assert!(!loaded.snow && loaded.excluded.is_empty());
     }
 }

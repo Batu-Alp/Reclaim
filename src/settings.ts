@@ -2,7 +2,12 @@ import { ref, watchEffect } from "vue";
 import { loadSettings, saveSettings, type Settings } from "./api";
 import { locale, systemLocale } from "./i18n";
 
-export const settings = ref<Settings>({ language: null, theme: "system" });
+export const settings = ref<Settings>({
+  language: null,
+  theme: "system",
+  snow: false,
+  excluded: [],
+});
 
 watchEffect(() => {
   locale.value = settings.value.language ?? systemLocale();
