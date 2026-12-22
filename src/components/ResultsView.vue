@@ -21,6 +21,7 @@ import DeleteDialog from "./DeleteDialog.vue";
 import EntryIcon from "./EntryIcon.vue";
 import FilterBar from "./FilterBar.vue";
 import SuggestionsView from "./SuggestionsView.vue";
+import TreemapView from "./TreemapView.vue";
 import VirtualList from "./VirtualList.vue";
 
 const props = defineProps<{ summary: Summary }>();
@@ -39,6 +40,7 @@ const columns: { key: SortKey; label: MessageKey }[] = [
 const MIN_GAP_SHARE = 0.01;
 
 const tab = ref<Tab>("explore");
+const asMap = ref(false);
 const filters = ref<{ files: Filter; folders: Filter }>({ files: {}, folders: {} });
 const largestFirst: Sort = { key: "size", descending: true };
 // Kept per tab, so "Largest files" never opens sorted by name.
@@ -131,8 +133,9 @@ function tag(row: Row): { text: string; help?: string } | undefined {
   return undefined;
 }
 
-/** A folder we could not look into has an unknown size, not an empty one. */
-const isUnknown = (row: Row) => row.incomplete && row.fileCount === 0;
+/** A folder nobody looked into has an unknown size, not an empty one. */
+const isUnknown = (row: Row) =>
+  row.kind === "excluded" || (row.incomplete && row.fileCount === 0);
 
 function details(row: Row): string {
   if (tab.value !== "explore") return row.location;
@@ -168,7 +171,16 @@ function skipReason({ reason }: Skipped): string {
       <button type="button" @click="emit('newScan')">{{ t("results.new") }}</button>
     </div>
     <p v-if="gap" class="note">
-      {{ t("results.gap", { used: formatSize(gap.used), gap: formatSize(gap.missing) }) }}
+      {{
+        t(summary.excludedCount > 0 ? "results.gapExcluded" : "results.gap", {
+          used: formatSize(gap.used),
+          gap: formatSize(gap.missing),
+        })
+      }}
+    </p>
+
+    <p v-if="summary.excludedCount > 0" class="note">
+      {{ t("results.excluded", { count: formatNumber(summary.excludedCount) }) }}
     </p>
 
     <nav class="tabs">
@@ -210,21 +222,40 @@ function skipReason({ reason }: Skipped): string {
     </VirtualList>
 
     <template v-else-if="tab !== 'suggestions'">
-      <ol v-if="tab === 'explore'" class="trail">
-        <li v-for="crumb in trail" :key="crumb.id">
-          <button
-            type="button"
-            class="quiet"
-            :aria-current="crumb.id === folder.id ? 'location' : undefined"
-            @click="openFolder(crumb.id)"
-          >
-            {{ crumb.name }}
+      <div v-if="tab === 'explore'" class="explore-head">
+        <ol class="trail">
+          <li v-for="crumb in trail" :key="crumb.id">
+            <button
+              type="button"
+              class="quiet"
+              :aria-current="crumb.id === folder.id ? 'location' : undefined"
+              @click="openFolder(crumb.id)"
+            >
+              {{ crumb.name }}
+            </button>
+          </li>
+        </ol>
+        <div class="switch">
+          <button type="button" :aria-pressed="!asMap" @click="asMap = false">
+            {{ t("results.asList") }}
           </button>
-        </li>
-      </ol>
+          <button type="button" :aria-pressed="asMap" @click="asMap = true">
+            {{ t("results.asMap") }}
+          </button>
+        </div>
+      </div>
       <FilterBar v-else :key="tab" v-model="filters[tab]" :files="tab === 'files'" />
 
+      <TreemapView
+        v-if="tab === 'explore' && asMap"
+        :scan-id="summary.scanId"
+        :folder="folder.id"
+        :version="version"
+        @open="openFolder"
+        @error="emit('error', $event)"
+      />
       <VirtualList
+        v-else
         :key="tab"
         :load="loadEntries"
         :empty-text="t(tab === 'explore' ? 'list.emptyFolder' : 'list.emptyFilter')"

@@ -6,7 +6,9 @@ import HomeView from "./components/HomeView.vue";
 import ResultsView from "./components/ResultsView.vue";
 import ScanView from "./components/ScanView.vue";
 import SettingsDialog from "./components/SettingsDialog.vue";
+import SnowLayer from "./components/SnowLayer.vue";
 import { t } from "./i18n";
+import { settings } from "./settings";
 
 const scanningPath = ref<string>();
 const progress = shallowRef<Progress>({ files: 0, directories: 0, sizeOnDisk: 0 });
@@ -22,7 +24,7 @@ async function scan(path: string) {
   progress.value = { files: 0, directories: 0, sizeOnDisk: 0 };
   scanningPath.value = path;
   try {
-    summary.value = await startScan(path, (update) => (progress.value = update));
+    summary.value = await startScan(path, settings.value.excluded, (update) => (progress.value = update));
   } catch (error) {
     showError(error);
   } finally {
@@ -39,6 +41,7 @@ function showError(raw: unknown) {
 </script>
 
 <template>
+  <SnowLayer v-if="settings.snow" />
   <HistoryDialog v-if="historyOpen" @close="historyOpen = false" @error="showError" />
   <SettingsDialog v-if="settingsOpen" @close="settingsOpen = false" @error="showError" />
 

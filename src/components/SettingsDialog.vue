@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { themes, type Settings } from "../api";
+import { pickFolder, themes, type Settings } from "../api";
 import { locale, t } from "../i18n";
 import { changeSettings, settings } from "../settings";
+import { useSnowPause } from "../snow";
 
 const emit = defineEmits<{ close: []; error: [error: unknown] }>();
 
@@ -19,6 +20,33 @@ const shownTheme = computed(() =>
 
 const dialog = ref<HTMLDialogElement>();
 onMounted(() => dialog.value!.showModal());
+
+const pause = useSnowPause();
+const snowHint = computed(() =>
+  settings.value.snow && pause.value && pause.value !== "minimized"
+    ? t(`settings.snow.${pause.value}`)
+    : t("settings.snow.hint"),
+);
+
+const triedDrive = ref(false);
+
+async function addExcluded() {
+  try {
+    const path = await pickFolder();
+    if (!path) return;
+    // A drive has no folder around it that a scan could skip it in.
+    triedDrive.value = /^[a-z]:\\?$/i.test(path);
+    const { excluded } = settings.value;
+    const isKnown = excluded.some((known) => known.toLowerCase() === path.toLowerCase());
+    if (!triedDrive.value && !isKnown) change({ excluded: [...excluded, path] });
+  } catch (error) {
+    emit("error", error);
+  }
+}
+
+function removeExcluded(path: string) {
+  change({ excluded: settings.value.excluded.filter((known) => known !== path) });
+}
 
 function change(value: Partial<Settings>) {
   changeSettings(value).catch((error) => emit("error", error));
@@ -65,6 +93,43 @@ function change(value: Partial<Settings>) {
           </span>
           <span>{{ t(`settings.theme.${theme}`) }}</span>
         </label>
+      </fieldset>
+      <fieldset>
+        <legend>{{ t("settings.excluded") }}</legend>
+        <p class="muted">{{ t("settings.excluded.hint") }}</p>
+        <ul v-if="settings.excluded.length > 0" class="excluded">
+          <li v-for="path in settings.excluded" :key="path">
+            <span class="path" :title="path">{{ path }}</span>
+            <button
+              type="button"
+              class="quiet icon-button"
+              :title="t('settings.excluded.remove', { name: path })"
+              :aria-label="t('settings.excluded.remove', { name: path })"
+              @click="removeExcluded(path)"
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
+          </li>
+        </ul>
+        <p v-if="triedDrive" class="warning" role="status">{{ t("settings.excluded.drive") }}</p>
+        <button type="button" class="add" @click="addExcluded">
+          {{ t("settings.excluded.add") }}
+        </button>
+      </fieldset>
+      <fieldset>
+        <legend>{{ t("settings.snow") }}</legend>
+        <label class="option">
+          <input
+            type="checkbox"
+            name="snow"
+            :checked="settings.snow"
+            @change="change({ snow: !settings.snow })"
+          />
+          <span>{{ t("settings.snow.on") }}</span>
+        </label>
+        <p class="muted">{{ snowHint }}</p>
       </fieldset>
       <button type="button" class="primary" @click="dialog!.close()">
         {{ t("settings.close") }}

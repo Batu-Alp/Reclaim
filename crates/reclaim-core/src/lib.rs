@@ -12,6 +12,7 @@ mod recycle;
 mod scan;
 mod suggestions;
 mod tree;
+mod treemap;
 mod win;
 
 pub use category::Category;
@@ -25,3 +26,4 @@ pub use recycle::Bin;
 pub use scan::{CancelToken, Progress, ScanError, ScanOptions, ScanResult, scan};
 pub use suggestions::{Group, Item, Rule, Suggestion, WindowsSetting, suggestions};
 pub use tree::{Entry, EntryId, EntryKind, FileTree, SkipReason, display_path};
+pub use treemap::{MapKind, MapNode};

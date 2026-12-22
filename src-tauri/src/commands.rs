@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use reclaim_core::{
-    Bin, Drive, Entry, EntryId, EntryKind, FileTree, Group, Item, KnownPaths, LeftReason, Mover,
-    Progress, Protection, Query, Rule, ScanError, ScanOptions, SkipReason, Suggestion, View,
+    Bin, Drive, Entry, EntryId, EntryKind, FileTree, Group, Item, KnownPaths, LeftReason, MapNode,
+    Mover, Progress, Protection, Query, Rule, ScanError, ScanOptions, SkipReason, Suggestion, View,
     WindowsSetting, display_path, drive_of_root, drives, scan, space_to_free, without_nested,
 };
 use serde::Serialize;
@@ -23,6 +23,7 @@ use crate::state::{AppState, PlannedItem, Scan};
 const MAX_PAGE: usize = 500;
 const MAX_SUGGESTED_ITEMS: usize = 100;
 const MAX_HISTORY: usize = 500;
+const MAX_MAP_NODES: usize = 2_000;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "message")]
@@ -45,6 +46,8 @@ pub struct Summary {
     size_on_disk: u64,
     file_count: u32,
     skipped_count: usize,
+    /// Folders left out because the user excluded them.
+    excluded_count: usize,
     /// Set if a whole drive was scanned.
     drive: Option<Drive>,
 }
@@ -206,12 +209,13 @@ pub fn pick_folder(app: AppHandle) -> Option<String> {
 pub fn start_scan(
     state: State<'_, AppState>,
     path: PathBuf,
+    excluded: Vec<PathBuf>,
     on_progress: Channel<Progress>,
 ) -> CommandResult<Summary> {
     let running = state.begin_scan().ok_or(CommandError::Busy)?;
     let result = scan(
         &path,
-        &ScanOptions::default(),
+        &ScanOptions { excluded },
         &running.cancel,
         |progress| {
             // Fails only if the window is gone, and then nobody needs the update.
@@ -232,6 +236,10 @@ pub fn start_scan(
         size_on_disk: tree.root().size_on_disk,
         file_count: tree.root().file_count,
         skipped_count: scan.result.skipped.len(),
+        excluded_count: tree
+            .iter()
+            .filter(|(_, entry)| entry.kind == EntryKind::Excluded)
+            .count(),
         drive: drive_of_root(&root_path),
     })
 }
@@ -261,6 +269,19 @@ pub fn query_entries(
             .map(|id| to_row(&scan, *id))
             .collect(),
     })
+}
+
+/// What a map of this folder shows.
+#[tauri::command(async)]
+pub fn treemap(
+    state: State<'_, AppState>,
+    scan_id: u32,
+    id: EntryId,
+) -> CommandResult<Vec<MapNode>> {
+    let scan = find_scan(&state, scan_id)?;
+    check_entry(&scan, id)?;
+    let was_moved = |id| scan.was_moved(id);
+    Ok(scan.result.tree.treemap(id, MAX_MAP_NODES, was_moved))
 }
 
 /// The folder itself and everything above it, starting at the scan root.

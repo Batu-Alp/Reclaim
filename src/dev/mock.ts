@@ -1,7 +1,7 @@
 // Fake backend for browser development, UI tests and screenshots.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
-import type { DeletionProgress, Drive, History, Page, Review, Progress, Query, Row, Settings, Skipped, Suggestion, Summary } from "../api";
+import type { DeletionProgress, Drive, History, MapNode, Page, Review, Progress, Query, Row, Settings, Skipped, Suggestion, Summary } from "../api";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -84,6 +84,7 @@ const summary: Summary = {
   sizeOnDisk: entries[root]!.sizeOnDisk,
   fileCount: entries[root]!.fileCount,
   skippedCount: 2,
+  excludedCount: 0,
   drive: drives[0]!,
 };
 
@@ -190,6 +191,42 @@ function trail(id: number) {
   return crumbs;
 }
 
+const mapKinds: Record<string, MapNode["kind"]> = {
+  video: "media",
+  image: "media",
+  audio: "media",
+  document: "document",
+  archive: "archive",
+  diskImage: "archive",
+  program: "program",
+};
+
+function treemap(start: number): MapNode[] {
+  const toNode = (entry: Entry, parent: number): MapNode => ({
+    id: entry.id,
+    parent,
+    name: entry.id === root ? summary.path : entry.name,
+    kind: entry.kind === "directory" ? "folder" : (mapKinds[entry.category] ?? "other"),
+    bytes: entry.sizeOnDisk,
+    count: 0,
+    moved: entry.moved,
+  });
+  const nodes = [toNode(entries[start]!, 0)];
+  // Goes on while new folders are added at the end.
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i]!.kind !== "folder" || nodes[i]!.moved) continue;
+    const inside = entries
+      .filter((e) => e.parent === nodes[i]!.id && e.sizeOnDisk > 0 && !e.countedElsewhere)
+      .sort((a, b) => b.sizeOnDisk - a.sizeOnDisk);
+    const rest = inside.splice(60);
+    nodes.push(...inside.map((e) => toNode(e, i)));
+    if (rest.length === 0) continue;
+    const bytes = rest.reduce((sum, e) => sum + e.sizeOnDisk, 0);
+    nodes.push({ id: null, parent: i, name: "", kind: "rest", bytes, count: rest.length, moved: false });
+  }
+  return nodes;
+}
+
 const page = <T>(rows: T[], offset: number, limit: number): Page<T> => ({
   total: rows.length,
   rows: rows.slice(offset, offset + limit),
@@ -198,7 +235,8 @@ const page = <T>(rows: T[], offset: number, limit: number): Page<T> => ({
 /** `scanMs` is how long the fake scan takes. */
 export function installMock(scanMs = 2500) {
   let cancelled = false;
-  let settings: Settings = { language: null, theme: "system" };
+  let settings: Settings = { language: null, theme: "system", snow: false, excluded: [] };
+  let excluded: string[] = [];
   const calls: string[] = [];
   let planned: Review["items"] = [];
   const history: History = { movedBytes: 0, freedBytes: 0, total: 0, entries: [] };
@@ -263,7 +301,7 @@ export function installMock(scanMs = 2500) {
         sizeOnDisk: (summary.sizeOnDisk * step) / steps,
       });
     }
-    return summary;
+    return { ...summary, excludedCount: excluded.length };
   }
 
   mockIPC((command, payload) => {
@@ -282,6 +320,7 @@ export function installMock(scanMs = 2500) {
       case "pick_folder":
         return "C:\\Users";
       case "start_scan":
+        excluded = args.excluded as string[];
         return runScan(args.onProgress as Channel<Progress>);
       case "cancel_scan":
         cancelled = true;
@@ -290,6 +329,8 @@ export function installMock(scanMs = 2500) {
         return page(runQuery(args.query as Query), offset, limit);
       case "folder_trail":
         return trail(args.id as number);
+      case "treemap":
+        return treemap(args.id as number);
       case "skipped_locations":
         return page(skipped, offset, limit);
       case "load_suggestions":
@@ -305,6 +346,6 @@ export function installMock(scanMs = 2500) {
         return;
     }
     throw new Error(`unknown command ${command}`);
-  });
-  return { calls, savedSettings: () => settings };
+  }, { shouldMockEvents: true });
+  return { calls, savedSettings: () => settings, lastExcluded: () => excluded };
 }

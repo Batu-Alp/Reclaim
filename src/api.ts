@@ -1,5 +1,6 @@
 // Typed access to the commands in src-tauri/src/commands.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 export const themes = ["light", "dark"] as const;
 
@@ -8,6 +9,9 @@ export interface Settings {
   language: "en" | "tr" | null;
   /** "system" until the user picks one, which means the Windows theme. */
   theme: "system" | (typeof themes)[number];
+  snow: boolean;
+  /** Folders that scans leave out. */
+  excluded: string[];
 }
 
 export interface Drive {
@@ -30,6 +34,7 @@ export interface Summary {
   sizeOnDisk: number;
   fileCount: number;
   skippedCount: number;
+  excludedCount: number;
   drive: Drive | null;
 }
 
@@ -151,6 +156,19 @@ export interface History {
   entries: HistoryEntry[];
 }
 
+export interface MapNode {
+  /** `null` for the rest of a folder. */
+  id: number | null;
+  /** Position of the folder it is in. The first node is the folder on screen. */
+  parent: number;
+  name: string;
+  kind: "folder" | "media" | "document" | "archive" | "program" | "other" | "rest";
+  bytes: number;
+  /** Number of items in the rest of a folder. */
+  count: number;
+  moved: boolean;
+}
+
 export interface Page<T> {
   total: number;
   rows: T[];
@@ -207,10 +225,14 @@ export const pickFolder = () => invoke<string | null>("pick_folder");
 /** Also stops a deletion after the current item. */
 export const cancelScan = () => invoke<void>("cancel_scan");
 
-export function startScan(path: string, onProgress: (progress: Progress) => void) {
+export function startScan(
+  path: string,
+  excluded: string[],
+  onProgress: (progress: Progress) => void,
+) {
   const channel = new Channel<Progress>();
   channel.onmessage = onProgress;
-  return invoke<Summary>("start_scan", { path, onProgress: channel });
+  return invoke<Summary>("start_scan", { path, excluded, onProgress: channel });
 }
 
 export const queryEntries = (scanId: number, query: Query, offset: number, limit: number) =>
@@ -235,6 +257,13 @@ export function startDeletion(planId: number, onProgress: (progress: DeletionPro
   channel.onmessage = onProgress;
   return invoke<DeletionResult>("start_deletion", { planId, onProgress: channel });
 }
+
+export const loadTreemap = (scanId: number, id: number) =>
+  invoke<MapNode[]>("treemap", { scanId, id });
+
+/** Calls back when the window is minimized or comes back. Returns a way to stop. */
+export const onMinimized = (callback: (minimized: boolean) => void) =>
+  listen<boolean>("minimized", (event) => callback(event.payload));
 
 export const loadHistory = () => invoke<History>("load_history");
 

@@ -32,6 +32,10 @@ and aggregated treemap data.
 - **Protection lives in Rust**, not only in the UI. A folder that contains something
   protected is protected too. `Program Files` is protected on every drive. Programs
   elsewhere are recognised by their install location, `PATH` or uninstaller.
+- **The treemap** only shows and navigates. Selecting for deletion stays in the list,
+  so a stray click cannot select anything. Rust sends at most 2,000 items per folder and
+  merges the rest. File types share four colours, because more cannot be told apart by
+  everyone when any two can be neighbours.
 - **Space freed**: moving an item to the Recycle Bin frees no space until the bin is
   emptied. The app shows both numbers and never empties the bin itself.
 - **OneDrive**: deleting a synced file also deletes it from the cloud, so synced files
