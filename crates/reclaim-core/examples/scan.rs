@@ -2,10 +2,11 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use reclaim_core::{
-    CancelToken, EntryId, FileTree, Query, ScanOptions, SkipReason, View, display_path, scan,
+    CancelToken, EntryId, FileTree, KnownPaths, ProtectionMap, Query, ScanOptions, SkipReason,
+    View, display_path, scan, suggestions,
 };
 
 const ROWS: usize = 15;
@@ -48,6 +49,21 @@ fn main() -> ExitCode {
     );
     print_rows("Largest folders", tree, &largest(tree, View::Folders));
     print_rows("Largest files", tree, &largest(tree, View::Files));
+
+    let known = KnownPaths::detect();
+    let incomplete = result.skipped.iter().map(|(id, _)| *id).collect();
+    let protection = ProtectionMap::new(tree, &incomplete, &known);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    println!("\nSuggestions");
+    for s in suggestions(tree, &protection, &known, now.as_millis() as i64) {
+        let size = format_size(s.bytes);
+        println!(
+            "  {size:>10}  {:?}: {:?} ({})",
+            s.rule.group(),
+            s.rule,
+            s.items.len()
+        );
+    }
 
     if !result.skipped.is_empty() {
         println!("\nCould not be scanned: {}", result.skipped.len());

@@ -140,9 +140,7 @@ it("returns to the start without an error after cancelling", async () => {
 });
 
 function pick(name: string, value: string) {
-  const input = host.querySelector<HTMLInputElement>(`input[name=${name}][value=${value}]`)!;
-  input.checked = true;
-  input.dispatchEvent(new Event("change"));
+  host.querySelector<HTMLInputElement>(`input[name=${name}][value=${value}]`)!.click();
 }
 
 it("changes language and theme at once and remembers them", async () => {
@@ -172,4 +170,41 @@ it("follows the system language until one is chosen", async () => {
   start();
   await see("Alanı ne kaplıyor?");
   language.mockRestore();
+});
+
+it("explains suggestions and keeps them open when switching tabs", async () => {
+  await openResults();
+  button("Suggestions").click();
+  await see("Browser cache");
+  const headings = [...host.querySelectorAll(".suggestions h2")].map((h) => h.textContent);
+  expect(headings).toEqual(["Safe", "Your call", "Don't touch"]);
+  // Only what Reclaim can delete counts as space to free.
+  expect(host.querySelector(".yourCall .group-size")?.textContent).toContain("Can free 8.9 GB");
+  expect(host.querySelector(".dontTouch .group-size")).toBeNull();
+  expect(host.querySelector(".dontTouch")?.textContent).toContain("Uses 38.0 GB");
+  expect(host.querySelectorAll(".suggestions input")).toHaveLength(0);
+
+  host.querySelector("details")!.open = true;
+  button("Folders").click();
+  await see("Program Files");
+  button("Suggestions").click();
+  await see("Browser cache");
+  expect(host.querySelector("details")!.open).toBe(true);
+  expect(calls.filter((call) => call === "load_suggestions")).toHaveLength(1);
+
+  button("Open app settings").click();
+  expect(calls).toContain("open_windows_setting");
+});
+
+it("shows the Windows theme until one is picked", async () => {
+  start();
+  button("Settings").click();
+  await see("Theme");
+  const radios = [...host.querySelectorAll<HTMLInputElement>("input[name=theme]")];
+  expect(radios.map((radio) => radio.value)).toEqual(["light", "dark"]);
+  const checked = radios.find((radio) => radio.checked)!;
+  expect(settings.value.theme).toBe("system");
+  // Picking the one that is already shown makes it a choice.
+  checked.click();
+  await vi.waitFor(() => expect(savedSettings().theme).toBe(checked.value));
 });

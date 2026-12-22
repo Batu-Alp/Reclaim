@@ -13,15 +13,22 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE,
-    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo,
     FileIdExtdDirectoryInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW,
-    GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW, INVALID_FILE_SIZE,
-    OPEN_EXISTING,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDrives,
+    GetVolumeInformationW, INVALID_FILE_SIZE, OPEN_EXISTING,
 };
+
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Registry::{
+    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW,
+};
+use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
 
 use crate::drives::DriveKind;
 
@@ -42,6 +49,7 @@ pub struct RawEntry {
     pub file_id: Option<u128>,
     pub logical_size: u64,
     pub allocated: u64,
+    pub created: i64,
     pub modified: i64,
 }
 
@@ -200,6 +208,100 @@ pub fn volume_label(root: &Path) -> Option<String> {
     (ok != 0).then(|| String::from_utf16_lossy(&label[..length]))
 }
 
+/// Folders of all registered Linux distributions, wherever they were moved to.
+pub fn wsl_locations() -> Vec<PathBuf> {
+    let path = to_wide(r"Software\Microsoft\Windows\CurrentVersion\Lxss".as_ref());
+    let mut key: HKEY = null_mut();
+    // SAFETY: the path is null-terminated and `key` outlives the call.
+    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_READ, &mut key) }
+        != ERROR_SUCCESS
+    {
+        return Vec::new();
+    }
+    let value = to_wide("BasePath".as_ref());
+    let mut locations = Vec::new();
+    for index in 0.. {
+        let mut name = [0u16; 256];
+        let mut name_length = name.len() as u32;
+        // SAFETY: the key is open and the buffer has the given length.
+        let status = unsafe {
+            RegEnumKeyExW(
+                key,
+                index,
+                name.as_mut_ptr(),
+                &mut name_length,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if status != ERROR_SUCCESS {
+            break;
+        }
+        let mut data = [0u16; 1024];
+        let mut bytes = size_of_val(&data) as u32;
+        // SAFETY: both names are null-terminated and `bytes` is the buffer size.
+        let status = unsafe {
+            RegGetValueW(
+                key,
+                name.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                null_mut(),
+                data.as_mut_ptr().cast(),
+                &mut bytes,
+            )
+        };
+        if status == ERROR_SUCCESS {
+            locations.push(until_null(&data).into());
+        }
+    }
+    // SAFETY: the key was opened above and is not used afterwards.
+    unsafe { RegCloseKey(key) };
+    locations
+}
+
+/// The Downloads folder, which users can move to another drive.
+pub fn downloads_folder() -> Option<PathBuf> {
+    let mut path: *mut u16 = null_mut();
+    // SAFETY: on success Windows returns a null-terminated string that we free.
+    unsafe {
+        let status = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut path);
+        let folder = (status == 0 && !path.is_null()).then(|| {
+            let length = (0..).take_while(|i| *path.add(*i) != 0).count();
+            OsString::from_wide(std::slice::from_raw_parts(path, length)).into()
+        });
+        CoTaskMemFree(path.cast());
+        folder
+    }
+}
+
+/// How many names a file has, counting those outside the scanned folder.
+pub fn link_count(path: &Path) -> Option<u32> {
+    let path = to_wide(path.as_os_str());
+    // Asking for no access rights is enough here and never reads the content.
+    // SAFETY: `path` is null-terminated and the handle is closed on drop.
+    unsafe {
+        let handle = CreateFileW(
+            path.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let handle = OwnedHandle::from_raw_handle(handle);
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        (GetFileInformationByHandle(handle.as_raw_handle(), &mut info) != 0)
+            .then_some(info.nNumberOfLinks)
+    }
+}
+
 /// Compares names the way Windows does: ordinal and case-insensitive.
 pub fn eq_ignore_case(a: &OsStr, b: &OsStr) -> bool {
     let a: Vec<u16> = a.encode_wide().collect();
@@ -253,6 +355,7 @@ unsafe fn parse_entries(base: *const u8, listing: Listing, out: &mut Vec<RawEntr
                     file_id: $file_id(&info),
                     logical_size: info.EndOfFile.max(0) as u64,
                     allocated: info.AllocationSize.max(0) as u64,
+                    created: info.CreationTime,
                     modified: info.LastWriteTime,
                 });
             }
@@ -290,6 +393,11 @@ fn valid_id(id: u128) -> Option<u128> {
     (id != 0 && id != u128::MAX && id != u128::from(u64::MAX)).then_some(id)
 }
 
+fn until_null(text: &[u16]) -> OsString {
+    let length = text.iter().position(|c| *c == 0).unwrap_or(text.len());
+    OsString::from_wide(&text[..length])
+}
+
 fn to_wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain([0]).collect()
 }
@@ -316,6 +424,7 @@ mod tests {
             file_id: None,
             logical_size: 4096,
             allocated: 0,
+            created: 0,
             modified: 0,
         }
     }
@@ -345,6 +454,17 @@ mod tests {
             assert!(file.recalls_from_cloud());
             assert!(!file.needs_size_query());
         }
+    }
+
+    #[test]
+    fn link_count_includes_every_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(link_count(&file), Some(1));
+        std::fs::hard_link(&file, dir.path().join("b")).unwrap();
+        assert_eq!(link_count(&file), Some(2));
+        assert_eq!(link_count(&dir.path().join("missing")), None);
     }
 
     #[test]

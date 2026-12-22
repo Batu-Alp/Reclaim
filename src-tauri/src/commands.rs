@@ -6,8 +6,8 @@ use std::process::Command;
 use std::sync::Arc;
 
 use reclaim_core::{
-    Drive, Entry, EntryId, EntryKind, FileTree, Progress, Query, ScanError, ScanOptions,
-    SkipReason, View, display_path, drive_of_root, drives, scan,
+    Drive, Entry, EntryId, EntryKind, FileTree, Group, Item, Progress, Query, Rule, ScanError,
+    ScanOptions, SkipReason, View, WindowsSetting, display_path, drive_of_root, drives, scan,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
@@ -18,6 +18,7 @@ use crate::settings::{self, Settings};
 use crate::state::{AppState, Scan};
 
 const MAX_PAGE: usize = 500;
+const MAX_SUGGESTED_ITEMS: usize = 100;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "message")]
@@ -78,6 +79,27 @@ pub struct Crumb {
 pub struct Skipped {
     path: String,
     reason: SkipReason,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestedItem {
+    id: EntryId,
+    path: String,
+    bytes: u64,
+    modified: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuggestionCard {
+    rule: Rule,
+    group: Group,
+    bytes: u64,
+    deletable: bool,
+    setting: Option<WindowsSetting>,
+    item_count: usize,
+    items: Vec<SuggestedItem>,
 }
 
 #[derive(Serialize)]
@@ -224,6 +246,59 @@ pub fn skipped_locations(
     })
 }
 
+/// The largest items of every suggestion.
+#[tauri::command(async)]
+pub fn load_suggestions(
+    state: State<'_, AppState>,
+    scan_id: u32,
+) -> CommandResult<Vec<SuggestionCard>> {
+    let scan = find_scan(&state, scan_id)?;
+    let tree = &scan.result.tree;
+    let to_item = |item: &Item| SuggestedItem {
+        id: item.id,
+        path: display_path(&tree.path(item.id)),
+        bytes: item.bytes,
+        modified: tree.get(item.id).modified_unix_ms(),
+    };
+    Ok(scan
+        .suggestions()
+        .iter()
+        .map(|suggestion| SuggestionCard {
+            rule: suggestion.rule,
+            group: suggestion.rule.group(),
+            bytes: suggestion.bytes,
+            deletable: suggestion.rule.is_deletable(),
+            setting: suggestion.rule.setting(),
+            item_count: suggestion.items.len(),
+            items: page(&suggestion.items, 0, MAX_SUGGESTED_ITEMS)
+                .iter()
+                .map(to_item)
+                .collect(),
+        })
+        .collect())
+}
+
+/// Opens a settings page. Takes a fixed choice, so the UI cannot run anything
+/// else through this.
+#[tauri::command(async)]
+pub fn open_windows_setting(setting: WindowsSetting) -> CommandResult<()> {
+    let (program, argument) = match setting {
+        WindowsSetting::Apps => ("explorer.exe", "ms-settings:appsfeatures"),
+        WindowsSetting::Storage => ("explorer.exe", "ms-settings:storagesense"),
+        WindowsSetting::PowerOptions => ("control.exe", "powercfg.cpl"),
+        // Opens the "Advanced" tab. The page behind it cannot be started directly
+        // without admin rights.
+        WindowsSetting::VirtualMemory => ("control.exe", "sysdm.cpl,,3"),
+        WindowsSetting::SearchIndex => ("control.exe", "srchadmin.dll"),
+        WindowsSetting::RecycleBin => ("explorer.exe", "shell:RecycleBinFolder"),
+    };
+    Command::new(program)
+        .arg(argument)
+        .spawn()
+        .map(drop)
+        .map_err(|error| CommandError::Failed(error.to_string()))
+}
+
 /// Opens the containing folder with the entry selected. Takes an id, not a
 /// path, so the UI can only point at something that was scanned.
 #[tauri::command(async)]
@@ -280,7 +355,25 @@ fn to_row(scan: &Scan, id: EntryId) -> Row {
 
 #[cfg(test)]
 mod tests {
-    use super::page;
+    use super::{Rule, page};
+
+    #[test]
+    fn every_rule_is_explained_in_both_languages() {
+        let messages = include_str!("../../src/messages.ts");
+        for rule in Rule::ALL {
+            let name = serde_json::to_value(rule).unwrap();
+            let mut keys: Vec<_> = ["title", "what", "why", "effect"]
+                .map(|part| format!("rule.{}.{part}", name.as_str().unwrap()))
+                .into();
+            if let Some(setting) = rule.setting() {
+                let setting = serde_json::to_value(setting).unwrap();
+                keys.push(format!("setting.{}", setting.as_str().unwrap()));
+            }
+            for key in keys {
+                assert_eq!(messages.matches(&format!("\"{key}\"")).count(), 2, "{key}");
+            }
+        }
+    }
 
     #[test]
     fn pages_stay_inside_the_list() {

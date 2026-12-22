@@ -1,12 +1,13 @@
 // Typed access to the commands in src-tauri/src/commands.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export const themes = ["system", "light", "dark"] as const;
+export const themes = ["light", "dark"] as const;
 
 export interface Settings {
   /** `null` follows the Windows language. */
   language: "en" | "tr" | null;
-  theme: (typeof themes)[number];
+  /** "system" until the user picks one, which means the Windows theme. */
+  theme: "system" | (typeof themes)[number];
 }
 
 export interface Drive {
@@ -94,6 +95,31 @@ export interface Skipped {
   reason: { kind: "accessDenied" | "cloudOnly" | "vanished" } | { kind: "os"; code: number };
 }
 
+export const groups = ["safe", "yourCall", "dontTouch"] as const;
+export type Group = (typeof groups)[number];
+
+export const rules = ["tempFiles", "browserCache", "appCache", "shaderCache", "crashDumps", "downloadCache", "nodeModules", "buildOutput", "pythonEnvironment", "packageLibrary", "aiModels", "downloadedInstallers", "recycleBin", "hibernation", "pageFile", "previousWindows", "windowsFolder", "installedPrograms", "linuxDisks", "searchIndex"] as const;
+
+export type WindowsSetting =
+  | "apps"
+  | "storage"
+  | "powerOptions"
+  | "virtualMemory"
+  | "searchIndex"
+  | "recycleBin";
+
+export interface Suggestion {
+  rule: (typeof rules)[number];
+  group: Group;
+  /** Space that deleting would free, or that is used if it is not deletable. */
+  bytes: number;
+  deletable: boolean;
+  setting: WindowsSetting | null;
+  itemCount: number;
+  /** The largest items only, see `itemCount`. */
+  items: { id: number; path: string; bytes: number; modified: number }[];
+}
+
 export interface CommandError {
   kind: "cancelled" | "busy" | "outdated" | "failed";
   message?: string;
@@ -122,6 +148,12 @@ export const folderTrail = (scanId: number, id: number) =>
 
 export const skippedLocations = (scanId: number, offset: number, limit: number) =>
   invoke<Page<Skipped>>("skipped_locations", { scanId, offset, limit });
+
+export const loadSuggestions = (scanId: number) =>
+  invoke<Suggestion[]>("load_suggestions", { scanId });
+
+export const openWindowsSetting = (setting: WindowsSetting) =>
+  invoke<void>("open_windows_setting", { setting });
 
 export const revealInExplorer = (scanId: number, id: number) =>
   invoke<void>("reveal_in_explorer", { scanId, id });

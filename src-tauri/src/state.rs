@@ -1,9 +1,12 @@
 //! The current scan, shared between commands.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use reclaim_core::{CancelToken, EntryId, Query, ScanResult};
+use reclaim_core::{
+    CancelToken, EntryId, KnownPaths, ProtectionMap, Query, ScanResult, Suggestion, suggestions,
+};
 
 #[derive(Default)]
 pub struct AppState {
@@ -20,6 +23,7 @@ pub struct Scan {
     /// Same entries as `result.skipped`, for quick lookups.
     skipped: HashSet<EntryId>,
     last_query: Mutex<Option<(Query, Arc<Vec<EntryId>>)>>,
+    suggestions: OnceLock<Vec<Suggestion>>,
 }
 
 impl Scan {
@@ -32,6 +36,19 @@ impl Scan {
         let ids = Arc::new(self.result.tree.query(&query));
         *last = Some((query, Arc::clone(&ids)));
         ids
+    }
+
+    /// Worked out on first use, because it takes a moment on large scans.
+    pub fn suggestions(&self) -> &[Suggestion] {
+        self.suggestions.get_or_init(|| {
+            let tree = &self.result.tree;
+            let known = KnownPaths::detect();
+            let protection = ProtectionMap::new(tree, &self.skipped, &known);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |time| time.as_millis() as i64);
+            suggestions(tree, &protection, &known, now)
+        })
     }
 
     /// True if the contents of this folder are missing or incomplete.
@@ -90,6 +107,7 @@ impl AppState {
             skipped: result.skipped.iter().map(|(id, _)| *id).collect(),
             result,
             last_query: Mutex::default(),
+            suggestions: OnceLock::new(),
         });
         *lock(&self.current) = Some(Arc::clone(&scan));
         scan
