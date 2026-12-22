@@ -62,7 +62,7 @@ afterEach(() => {
 it("scans a drive and shows the largest folder first", async () => {
   await openResults();
   expect(rowNames()[0]).toBe("Program Files");
-  expect(text()).toContain("Windows reports 224.0 GB used");
+  expect(text()).toContain("Windows reports 114.0 GB used");
   expect(text()).toContain("System Volume InformationNot fully scanned–");
 });
 
@@ -360,11 +360,15 @@ it("leaves excluded folders out of the next scan", async () => {
 });
 
 it("snows only when it is turned on", async () => {
+  // happy-dom has no canvas drawing.
+  vi.stubGlobal("Path2D", class { moveTo() {} lineTo() {} });
   start();
   expect(host.querySelector(".snow")).toBeNull();
   button("Settings").click();
-  await see("Let it snow");
+  await see("Snowfall");
   host.querySelector<HTMLInputElement>("input[name=snow]")!.click();
   await vi.waitFor(() => expect(host.querySelector(".snow")).not.toBeNull());
   await vi.waitFor(() => expect(savedSettings().snow).toBe(true));
+  host.querySelector<HTMLElement>(".snow-setting")!.click();
+  await vi.waitFor(() => expect(host.querySelector(".snow")).toBeNull());
 });

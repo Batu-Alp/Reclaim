@@ -8,7 +8,7 @@ const GB = 1024 ** 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const drives: Drive[] = [
-  { path: "C:\\", label: "Windows", kind: "fixed", totalBytes: 238 * GB, freeBytes: 14 * GB },
+  { path: "C:\\", label: "Windows", kind: "fixed", totalBytes: 128 * GB, freeBytes: 14 * GB },
   { path: "D:\\", label: "Archive", kind: "fixed", totalBytes: 931 * GB, freeBytes: 402 * GB },
   { path: "E:\\", label: "", kind: "removable", totalBytes: 58 * GB, freeBytes: 51 * GB },
 ];

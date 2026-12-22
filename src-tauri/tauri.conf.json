@@ -24,7 +24,22 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Batu Alp",
+    "homepage": "https://github.com/Batu-Alp/Reclaim",
+    "copyright": "Copyright (c) 2026 Batu Alp",
+    "license": "MIT",
+    "category": "Utility",
+    "shortDescription": "See what takes up disk space and decide what to delete",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
+    "windows": {
+      "minimumWebview2Version": "123.0.0.0",
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "languages": ["English", "Turkish"]
+      }
+    }
   }
 }

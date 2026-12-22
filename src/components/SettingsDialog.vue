@@ -118,19 +118,24 @@ function change(value: Partial<Settings>) {
           {{ t("settings.excluded.add") }}
         </button>
       </fieldset>
-      <fieldset>
-        <legend>{{ t("settings.snow") }}</legend>
-        <label class="option">
-          <input
-            type="checkbox"
-            name="snow"
-            :checked="settings.snow"
-            @change="change({ snow: !settings.snow })"
-          />
-          <span>{{ t("settings.snow.on") }}</span>
-        </label>
-        <p class="muted">{{ snowHint }}</p>
-      </fieldset>
+      <label class="snow-setting">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+          <g v-for="angle in [0, 60, 120, 180, 240, 300]" :key="angle" :transform="`rotate(${angle} 12 12)`">
+            <path d="M12 12V2M9.4 3.9L12 6.5l2.6-2.6" />
+          </g>
+        </svg>
+        <span id="snow-label">{{ t("settings.snow") }}</span>
+        <input
+          type="checkbox"
+          role="switch"
+          name="snow"
+          aria-labelledby="snow-label"
+          aria-describedby="snow-hint"
+          :checked="settings.snow"
+          @change="change({ snow: !settings.snow })"
+        />
+        <span id="snow-hint" class="muted">{{ snowHint }}</span>
+      </label>
       <button type="button" class="primary" @click="dialog!.close()">
         {{ t("settings.close") }}
       </button>

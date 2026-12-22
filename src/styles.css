@@ -10,7 +10,7 @@
   --accent-soft: light-dark(#dceef3, #21404b);
   --bar: #4aa3bb;
   --warn: light-dark(#b4531a, #ec9a63);
-  --snow: light-dark(#a3c0ce, #cfe3ec);
+  --snow: light-dark(#a3c0ce, #7f9dab);
   /* Checked with a colour blindness validator, every colour against every other. */
   --map-media: light-dark(#257de0, #338ced);
   --map-document: light-dark(#f2a600, #d28e05);
@@ -210,8 +210,7 @@ button.quiet {
   grid-template-columns: 1fr 1fr;
 }
 
-.languages label,
-.option {
+.languages label {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -239,7 +238,7 @@ button.quiet {
   border-color: var(--accent);
 }
 
-.settings label:has(:checked) {
+.settings label:has([type="radio"]:checked) {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
@@ -308,6 +307,70 @@ button.quiet {
 
 .settings .add {
   justify-self: start;
+}
+
+.snow-setting {
+  display: grid;
+  grid-template-columns: 24px 1fr auto;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.snow-setting svg {
+  grid-row: 1 / 3;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.snow-setting:has(:checked) svg {
+  stroke: var(--accent);
+}
+
+#snow-label {
+  font-weight: 600;
+}
+
+#snow-hint {
+  grid-area: 2 / 2;
+  font-size: 13px;
+}
+
+/* A checkbox drawn as a switch. */
+.settings .snow-setting input {
+  grid-area: 1 / 3 / 3 / 4;
+  appearance: none;
+  display: flex;
+  align-items: center;
+  width: 40px;
+  height: 22px;
+  padding: 0 3px;
+  border: 1px solid var(--muted);
+  border-radius: 11px;
+  cursor: pointer;
+}
+
+/* Made of a border, because high contrast themes remove backgrounds. */
+.snow-setting input::before {
+  content: "";
+  border: 7px solid var(--muted);
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+
+.snow-setting input:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.snow-setting input:checked::before {
+  border-color: var(--accent-text);
+  transform: translateX(18px);
 }
 
 .snow {
@@ -464,6 +527,10 @@ main {
   .activity::before {
     width: 100%;
     animation: none;
+  }
+
+  .snow-setting input::before {
+    transition: none;
   }
 }
 
