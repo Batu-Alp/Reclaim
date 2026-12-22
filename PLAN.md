@@ -19,11 +19,19 @@ and aggregated treemap data.
 - **Scanning** reads whole directories in bulk instead of opening each file. Links
   (junctions, symlinks, mount points) are listed but not followed. Hardlinked data is
   counted once. Cloud-only content is never opened.
-- **Deletion** must not fall back to permanent deletion. Windows can do that when an
-  item does not fit in the Recycle Bin or the bin is disabled, so the operation has to
-  detect it and leave the item in place.
+- **Deletion** must not fall back to permanent deletion. The shell's delete operation
+  (`IFileOperation`) does that when an item does not fit in the Recycle Bin, and in our
+  tests it did so silently, reported success and ignored a progress sink that tried to
+  stop it. So Reclaim renames the item into the bin of its drive and writes the `$I`
+  record itself. A rename cannot lose data. Microsoft does not document the record
+  format, so a test checks that Windows lists and restores such items.
+- **A full bin** makes Windows delete its oldest items for good. An item is only moved
+  if it fits next to what is already there.
+- **Confirmation** is enforced in Rust: only the items of the last review can be moved,
+  and only once.
 - **Protection lives in Rust**, not only in the UI. A folder that contains something
-  protected is protected too. `Program Files` is protected on every drive.
+  protected is protected too. `Program Files` is protected on every drive. Programs
+  elsewhere are recognised by their install location, `PATH` or uninstaller.
 - **Space freed**: moving an item to the Recycle Bin frees no space until the bin is
   emptied. The app shows both numbers and never empties the bin itself.
 - **OneDrive**: deleting a synced file also deletes it from the cloud, so synced files

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, shallowRef } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import {
   groups,
   loadSuggestions,
@@ -10,7 +10,7 @@ import {
 } from "../api";
 import { formatDate, formatNumber, formatSize, t } from "../i18n";
 
-const props = defineProps<{ scanId: number }>();
+const props = defineProps<{ scanId: number; selected: Set<number>; version: number }>();
 const emit = defineEmits<{ error: [error: unknown] }>();
 
 const suggestions = shallowRef<Suggestion[]>();
@@ -21,13 +21,30 @@ const byGroup = computed(() =>
   })),
 );
 
-onMounted(async () => {
+async function load() {
   try {
     suggestions.value = await loadSuggestions(props.scanId);
   } catch (error) {
     emit("error", error);
   }
-});
+}
+// A new version means that something was moved to the Recycle Bin.
+watch(() => props.version, load, { immediate: true });
+
+const allSelected = (suggestion: Suggestion) =>
+  suggestion.items.every((item) => props.selected.has(item.id));
+
+function toggleShown(suggestion: Suggestion) {
+  const clear = allSelected(suggestion);
+  for (const { id } of suggestion.items) {
+    if (clear) props.selected.delete(id);
+    else props.selected.add(id);
+  }
+}
+
+function toggle(id: number) {
+  if (!props.selected.delete(id)) props.selected.add(id);
+}
 
 /** Only things Reclaim can delete promise free space. */
 function sizeText(suggestion: Suggestion): string {
@@ -78,8 +95,23 @@ const run = (action: Promise<void>) => action.catch((error) => emit("error", err
             </button>
           </dd>
         </dl>
+        <button
+          v-if="item.deletable && item.items.length > 1"
+          type="button"
+          class="quiet select-shown"
+          @click="toggleShown(item)"
+        >
+          {{ t(allSelected(item) ? "select.none" : "select.shown") }}
+        </button>
         <ul>
-          <li v-for="entry in item.items" :key="entry.id">
+          <li v-for="entry in item.items" :key="entry.id" :class="{ selectable: item.deletable }">
+            <input
+              v-if="item.deletable"
+              type="checkbox"
+              :checked="selected.has(entry.id)"
+              :aria-label="t('select.item', { name: entry.path })"
+              @change="toggle(entry.id)"
+            />
             <button
               type="button"
               class="path"

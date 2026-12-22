@@ -24,10 +24,12 @@ pub enum Protection {
     AppModules,
     /// Deleting a synced file also deletes it from the cloud.
     Cloud,
-    /// Folders that Windows expects to exist, such as `Users`.
+    /// Folders that Windows expects to exist, such as `Users` or `Documents`.
     SystemFolder,
     /// Not fully scanned, so nobody knows what is inside.
     Unknown,
+    /// Takes no space itself, and what it points to is somewhere else.
+    Link,
 }
 
 /// Locations that differ between computers.
@@ -38,6 +40,8 @@ pub struct KnownPaths {
     pub wsl: Vec<PathBuf>,
     pub cloud: Vec<PathBuf>,
     pub downloads: Vec<PathBuf>,
+    /// Desktop, Documents and so on. Their contents are not protected.
+    pub personal: Vec<PathBuf>,
 }
 
 impl KnownPaths {
@@ -50,12 +54,33 @@ impl KnownPaths {
                 .map(PathBuf::from)
                 .collect()
         };
+        let personal = win::personal_folders();
+        let mut programs = win::install_locations();
+        // Tools without an installer are often made available this way.
+        if let Some(path) = std::env::var_os("PATH") {
+            programs.extend(std::env::split_paths(&path));
+        }
+        programs.extend(
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(Path::to_owned)),
+        );
+        // A careless entry such as `C:\` must not protect everything.
+        let mut needed = from_env(&["USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP"]);
+        needed.extend(personal.iter().cloned());
+        programs.retain(|path| is_specific(path, &needed));
+        programs.extend(from_env(&[
+            "ProgramFiles",
+            "ProgramFiles(x86)",
+            "ProgramW6432",
+        ]));
         Self {
             windows: from_env(&["SystemRoot", "ProgramData"]),
-            programs: from_env(&["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"]),
+            programs,
             wsl: win::wsl_locations(),
             cloud: from_env(&["OneDrive", "OneDriveConsumer", "OneDriveCommercial"]),
             downloads: win::downloads_folder().into_iter().collect(),
+            personal,
         }
     }
 
@@ -67,6 +92,22 @@ impl KnownPaths {
             .chain(self.wsl.iter().map(|p| (p, Protection::Wsl)))
             .chain(self.cloud.iter().map(|p| (p, Protection::Cloud)))
     }
+}
+
+/// True for a full path that is not above or the same as a needed folder.
+fn is_specific(path: &Path, needed: &[PathBuf]) -> bool {
+    path.is_absolute()
+        && !path_parts(path).is_empty()
+        && !needed.iter().any(|folder| starts_with(folder, path))
+}
+
+/// Uninstallers sit in the folder of their program.
+fn is_uninstaller(name: &str) -> bool {
+    matches!(name, "uninstall.exe" | "uninst.exe")
+        || name
+            .strip_prefix("unins")
+            .and_then(|rest| rest.strip_suffix(".exe"))
+            .is_some_and(|number| number.len() == 3 && number.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// What is protected in one scan.
@@ -93,6 +134,23 @@ impl ProtectionMap {
             }
         }
 
+        let personal: HashSet<_> = known.personal.iter().filter_map(|p| tree.find(p)).collect();
+        let mut with_uninstaller = HashSet::new();
+        for (_, entry) in tree.iter().filter(|(_, e)| e.is_file()) {
+            // Checked first, because lowercasing every name takes time.
+            if !entry
+                .name
+                .as_encoded_bytes()
+                .to_ascii_lowercase()
+                .starts_with(b"unins")
+            {
+                continue;
+            }
+            if is_uninstaller(&entry.name.to_string_lossy().to_lowercase()) {
+                with_uninstaller.extend(entry.parent);
+            }
+        }
+
         let mut contexts = Vec::with_capacity(tree.len());
         for (id, entry) in tree.iter() {
             let context = match entry.parent {
@@ -104,6 +162,13 @@ impl ProtectionMap {
                         parent.enter(&entry.name.to_string_lossy().to_lowercase(), is_directory);
                     if let Some(protection) = known_entries.get(&id) {
                         context.inherited.get_or_insert(*protection);
+                    }
+                    if personal.contains(&id) {
+                        context.own.get_or_insert(Protection::SystemFolder);
+                    }
+                    // Someone may have saved an uninstaller in Downloads.
+                    if context.own.is_none() && with_uninstaller.contains(&id) {
+                        context.inherited.get_or_insert(Protection::Programs);
                     }
                     if entry.kind == EntryKind::CloudFile {
                         context.inherited.get_or_insert(Protection::Cloud);
@@ -117,7 +182,7 @@ impl ProtectionMap {
             contexts.push(context);
         }
 
-        let own: Vec<_> = contexts.iter().map(|c| c.inherited.or(c.own)).collect();
+        let mut own: Vec<_> = contexts.iter().map(|c| c.inherited.or(c.own)).collect();
         let mut inside = vec![None; own.len()];
         // Children come after their parent, so this carries marks up to the root.
         for id in (1..own.len()).rev() {
@@ -126,6 +191,12 @@ impl ProtectionMap {
                 inside[parent] = own[id].or(inside[id]);
             }
         }
+        // Not passed on: a folder with a link in it can still be deleted. The
+        // scan root is never offered, because it is what the user asked about.
+        for (id, _) in tree.iter().filter(|(_, e)| e.kind == EntryKind::Link) {
+            own[id as usize].get_or_insert(Protection::Link);
+        }
+        own[FileTree::ROOT as usize].get_or_insert(Protection::SystemFolder);
         Self { own, inside }
     }
 
@@ -208,12 +279,20 @@ impl Context {
 
     fn is_system_folder(&self, name: &str, parent: &Self) -> bool {
         (self.in_users && self.depth <= 2)
+            || (self.in_users && self.depth == 3 && is_personal_folder(name))
             || name == "appdata"
             || (parent.in_app_data
                 && self.in_users
                 && self.depth == 4
                 && matches!(name, "local" | "locallow" | "roaming"))
     }
+}
+
+fn is_personal_folder(name: &str) -> bool {
+    matches!(
+        name,
+        "desktop" | "documents" | "downloads" | "music" | "pictures" | "videos"
+    )
 }
 
 fn is_onedrive(name: &str) -> bool {
@@ -280,6 +359,8 @@ mod tests {
     fn known() -> KnownPaths {
         KnownPaths {
             wsl: vec![r"\\?\F:\Linux\Ubuntu".into()],
+            programs: vec![r"D:\Tools\bin".into()],
+            personal: vec![r"E:\Moved\Documents".into()],
             cloud: vec![r"C:\Synced".into()],
             ..KnownPaths::default()
         }
@@ -313,6 +394,9 @@ mod tests {
             (r"E:\Program Files\nodejs\node.exe", Programs),
             (r"E:\Backup\Program Files\App\app.exe", Programs),
             (r"C:\Users\me\AppData\Local\Programs\Editor\e.exe", Programs),
+            (r"D:\Tools\bin\tool.exe", Programs),
+            (r"D:\Game\unins000.exe", Programs),
+            (r"D:\App\Uninstall.exe", Programs),
             (r"F:\Linux\Ubuntu\notes.txt", Wsl),
             (r"D:\vm\ext4.vhdx", Wsl),
             (r"F:\Docker\DockerDesktopWSL\main\x.bin", Wsl),
@@ -342,6 +426,10 @@ mod tests {
     fn ordinary_files_are_not_protected() {
         for path in [
             r"C:\Users\me\Downloads\setup.exe",
+            r"C:\Users\me\Downloads\uninstall.exe",
+            r"D:\Tools\other\tool.exe",
+            r"E:\Moved\Documents\uninstall.exe",
+            r"D:\App\uninstall notes.txt",
             r"C:\Users\me\project\node_modules\a\index.js",
             r"C:\Users\me\AppData\Local\Temp\a.tmp",
             r"D:\extensions\node_modules\a.js",
@@ -421,6 +509,57 @@ mod tests {
             assert_eq!(of(path), Some(Protection::SystemFolder), "{path}");
         }
         assert_eq!(of(r"C:\Users\me\AppData\Local\Tool"), None);
+    }
+
+    #[test]
+    fn programs_are_protected_wherever_they_are_installed() {
+        let tree = fake_tree(
+            r"D:\",
+            &[
+                (r"D:\Game\unins000.exe", 1),
+                (r"D:\Game\data\level.pak", 1),
+                (r"D:\Tools\bin\tool.exe", 1),
+                (r"D:\Tools\cache\a.bin", 1),
+            ],
+        );
+        let map = ProtectionMap::new(&tree, &HashSet::new(), &known());
+        let blocks = |path: &str| map.blocks_deletion(tree.find(Path::new(path)).unwrap());
+        assert_eq!(
+            blocks(r"D:\Game\data\level.pak"),
+            Some(Protection::Programs)
+        );
+        assert_eq!(blocks(r"D:\Tools"), Some(Protection::Programs));
+        assert_eq!(blocks(r"D:\Tools\cache"), None);
+    }
+
+    #[test]
+    fn personal_folders_stay_but_their_contents_do_not_have_to() {
+        for (root, folder) in [
+            (r"C:\", r"C:\Users\me\Documents"),
+            (r"C:\", r"C:\Users\me\Desktop"),
+            (r"E:\", r"E:\Moved\Documents"),
+        ] {
+            let file = format!(r"{folder}\a.txt");
+            let tree = fake_tree(root, &[(&file, 1)]);
+            let map = ProtectionMap::new(&tree, &HashSet::new(), &known());
+            let folder = tree.find(Path::new(folder)).unwrap();
+            assert_eq!(map.of(folder), Some(Protection::SystemFolder));
+            assert_eq!(
+                map.blocks_deletion(tree.find(Path::new(&file)).unwrap()),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn careless_install_locations_are_ignored() {
+        let needed = [PathBuf::from(r"C:\Users\me\AppData\Local")];
+        for path in [r"C:\", r"C:\Users", r"c:\users\ME", r"tools\bin", ""] {
+            assert!(!is_specific(Path::new(path), &needed), "{path}");
+        }
+        for path in [r"C:\Tool", r"C:\Users\me\AppData\Local\Tool", r"D:\Tool"] {
+            assert!(is_specific(Path::new(path), &needed), "{path}");
+        }
     }
 
     #[test]

@@ -182,7 +182,7 @@ it("explains suggestions and keeps them open when switching tabs", async () => {
   expect(host.querySelector(".yourCall .group-size")?.textContent).toContain("Can free 8.9 GB");
   expect(host.querySelector(".dontTouch .group-size")).toBeNull();
   expect(host.querySelector(".dontTouch")?.textContent).toContain("Uses 38.0 GB");
-  expect(host.querySelectorAll(".suggestions input")).toHaveLength(0);
+  expect(host.querySelectorAll(".dontTouch input")).toHaveLength(0);
 
   host.querySelector("details")!.open = true;
   button("Folders").click();
@@ -207,4 +207,86 @@ it("shows the Windows theme until one is picked", async () => {
   // Picking the one that is already shown makes it a choice.
   checked.click();
   await vi.waitFor(() => expect(savedSettings().theme).toBe(checked.value));
+});
+
+const checkboxes = () => [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+
+function check(name: string) {
+  const box = checkboxes().find((b) => b.getAttribute("aria-label") === `Select ${name}`);
+  if (!box) throw new Error(`no checkbox for ${name}`);
+  box.click();
+}
+
+async function openDownloads() {
+  await openResults();
+  button("Users").click();
+  await see("Downloads");
+  button("Downloads").click();
+  await see("setup.exe");
+}
+
+it("never preselects anything and offers no checkbox for protected items", async () => {
+  await openResults();
+  expect(checkboxes()).toHaveLength(0);
+  expect(host.querySelectorAll(".lock")).toHaveLength(rowNames().length);
+  button("Suggestions").click();
+  await see("Browser cache");
+  expect(checkboxes().length).toBeGreaterThan(0);
+  expect(checkboxes().every((box) => !box.checked)).toBe(true);
+  expect(host.querySelectorAll(".dontTouch input")).toHaveLength(0);
+  expect(host.querySelector(".selection-bar")).toBeNull();
+});
+
+it("moves nothing until the review is confirmed", async () => {
+  await openDownloads();
+  check("setup.exe");
+  await see("1 selected");
+  expect(calls).not.toContain("prepare_deletion");
+  button("Review and delete…").click();
+  await see("Move these to the Recycle Bin?");
+  await see("C:\\Users\\Downloads\\setup.exe");
+  // Not part of the suggestions shown in this fake scan.
+  expect(text()).toContain("Reclaim cannot tell what they are for");
+  button("Cancel").click();
+  await vi.waitFor(() => expect(host.querySelector("dialog")).toBeNull());
+  expect(calls).not.toContain("start_deletion");
+  expect(text()).toContain("1 selected");
+});
+
+it("shows moved and freed space separately and says what stayed", async () => {
+  await openDownloads();
+  check("setup.exe");
+  check("photos-backup.zip");
+  await see("2 selected");
+  button("Review and delete…").click();
+  await vi.waitFor(() => expect(button("Move to Recycle Bin").disabled).toBe(false));
+  button("Move to Recycle Bin").click();
+  await see("Moved to the Recycle Bin");
+  const totals = [...host.querySelectorAll(".totals dd")].map((e) => e.textContent);
+  expect(totals).toEqual(["240.0 MB", "0 B"]);
+  expect(text()).toContain("Left in place: 1");
+  expect(text()).toContain("In use by a program");
+  expect(calls.filter((call) => call === "start_deletion")).toHaveLength(1);
+
+  button("Done").click();
+  await see("In the Recycle Bin");
+  expect(host.querySelector(".selection-bar")).toBeNull();
+  expect(checkboxes().map((b) => b.getAttribute("aria-label"))).not.toContain("Select setup.exe");
+
+  button("History").click();
+  await see("In use by a program");
+  expect(host.querySelectorAll(".history li")).toHaveLength(2);
+});
+
+it("keeps the dialog open until the move has finished", async () => {
+  await openDownloads();
+  check("photos-backup.zip");
+  await see("1 selected");
+  button("Review and delete…").click();
+  await vi.waitFor(() => expect(button("Move to Recycle Bin").disabled).toBe(false));
+  const dialog = host.querySelector("dialog")!;
+  button("Move to Recycle Bin").click();
+  dialog.close();
+  expect(dialog.open).toBe(true);
+  await see("Moved to the Recycle Bin");
 });

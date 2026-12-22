@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue";
 import { cancelScan, startScan, toCommandError, type Progress, type Summary } from "./api";
+import HistoryDialog from "./components/HistoryDialog.vue";
 import HomeView from "./components/HomeView.vue";
 import ResultsView from "./components/ResultsView.vue";
 import ScanView from "./components/ScanView.vue";
@@ -12,6 +13,7 @@ const progress = shallowRef<Progress>({ files: 0, directories: 0, sizeOnDisk: 0 
 const summary = shallowRef<Summary>();
 const errorText = ref("");
 const settingsOpen = ref(false);
+const historyOpen = ref(false);
 
 async function scan(path: string) {
   if (scanningPath.value !== undefined) return;
@@ -37,6 +39,7 @@ function showError(raw: unknown) {
 </script>
 
 <template>
+  <HistoryDialog v-if="historyOpen" @close="historyOpen = false" @error="showError" />
   <SettingsDialog v-if="settingsOpen" @close="settingsOpen = false" @error="showError" />
 
   <div v-if="errorText" class="error" role="alert">
@@ -46,6 +49,17 @@ function showError(raw: unknown) {
 
   <!-- No name or logo here: the window's title bar already shows both. -->
   <div class="content">
+    <button
+      type="button"
+      class="quiet icon-button open-history"
+      :title="t('history.title')"
+      :aria-label="t('history.title')"
+      @click="historyOpen = true"
+    >
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v4h4M12 8v4.5l3 1.8" />
+      </svg>
+    </button>
     <button
       type="button"
       class="quiet icon-button open-settings"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from "vue";
+import { computed, ref, shallowReactive, shallowRef } from "vue";
 import {
   folderTrail,
   queryEntries,
@@ -17,6 +17,7 @@ import {
 } from "../api";
 import { formatDate, formatNumber, formatSize, t } from "../i18n";
 import type { MessageKey } from "../messages";
+import DeleteDialog from "./DeleteDialog.vue";
 import EntryIcon from "./EntryIcon.vue";
 import FilterBar from "./FilterBar.vue";
 import SuggestionsView from "./SuggestionsView.vue";
@@ -55,6 +56,23 @@ const trail = shallowRef<Crumb[]>([
 ]);
 const folder = computed(() => trail.value[trail.value.length - 1]!);
 
+/** Always starts empty. Only the user adds something. */
+const selected = shallowReactive(new Set<number>());
+const reviewing = shallowRef<number[]>();
+/** Goes up when something was moved, so everything on screen reloads. */
+const version = ref(0);
+
+function toggle(id: number) {
+  if (!selected.delete(id)) selected.add(id);
+}
+
+function closeReview(changed: boolean) {
+  reviewing.value = undefined;
+  if (!changed) return;
+  selected.clear();
+  version.value += 1;
+}
+
 const query = computed<Query>(() => {
   if (tab.value === "files" || tab.value === "folders") {
     return { view: { kind: tab.value }, filter: filters.value[tab.value], sort: sort.value };
@@ -73,6 +91,7 @@ const gap = computed(() => {
 // A new function for every query is what tells the list to reload.
 const loadEntries = computed(() => {
   const current = query.value;
+  void version.value;
   return (offset: number, limit: number) =>
     queryEntries(props.summary.scanId, current, offset, limit);
 });
@@ -103,6 +122,7 @@ function reveal(id: number) {
 }
 
 function tag(row: Row): { text: string; help?: string } | undefined {
+  if (row.moved) return { text: t("tag.moved") };
   if (row.kind === "cloudFile") return { text: t("tag.cloud") };
   if (row.kind === "link") return { text: t("tag.link") };
   if (row.kind === "excluded") return { text: t("tag.excluded") };
@@ -168,6 +188,8 @@ function skipReason({ reason }: Skipped): string {
       <SuggestionsView
         v-if="tab === 'suggestions'"
         :scan-id="summary.scanId"
+        :selected="selected"
+        :version="version"
         @error="emit('error', $event)"
       />
     </KeepAlive>
@@ -213,6 +235,7 @@ function skipReason({ reason }: Skipped): string {
         <template #head>
           <div class="row list-head">
             <span></span>
+            <span></span>
             <button
               v-for="column in columns"
               :key="column.key"
@@ -229,6 +252,25 @@ function skipReason({ reason }: Skipped): string {
         </template>
         <template #row="{ row }: { row: Row }">
           <div class="row" :class="{ explore: tab === 'explore' }">
+            <span v-if="row.moved"></span>
+            <svg
+              v-else-if="row.blocked"
+              class="lock"
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              role="img"
+            >
+              <title>{{ t(`blocked.${row.blocked}`) }}</title>
+              <path d="M4 7.5h8v6H4zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" />
+            </svg>
+            <input
+              v-else
+              type="checkbox"
+              :checked="selected.has(row.id)"
+              :aria-label="t('select.item', { name: row.name })"
+              @change="toggle(row.id)"
+            />
             <EntryIcon :kind="row.kind" />
             <div class="name">
               <div class="name-line">
@@ -268,5 +310,20 @@ function skipReason({ reason }: Skipped): string {
         </template>
       </VirtualList>
     </template>
+
+    <div v-if="selected.size > 0" class="selection-bar">
+      <span role="status">{{ t("select.count", { count: formatNumber(selected.size) }) }}</span>
+      <button type="button" class="quiet" @click="selected.clear()">{{ t("select.none") }}</button>
+      <button type="button" class="primary" @click="reviewing = [...selected]">
+        {{ t("select.review") }}
+      </button>
+    </div>
+    <DeleteDialog
+      v-if="reviewing"
+      :scan-id="summary.scanId"
+      :ids="reviewing"
+      @close="closeReview"
+      @error="emit('error', $event)"
+    />
   </section>
 </template>

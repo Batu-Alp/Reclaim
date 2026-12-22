@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod history;
 mod settings;
 mod state;
 
@@ -25,6 +26,9 @@ fn main() {
             commands::folder_trail,
             commands::skipped_locations,
             commands::load_suggestions,
+            commands::prepare_deletion,
+            commands::start_deletion,
+            commands::load_history,
             commands::open_windows_setting,
             commands::reveal_in_explorer,
         ])
