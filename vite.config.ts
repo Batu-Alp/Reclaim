@@ -9,6 +9,8 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/src-tauri/**", "**/target/**", "**/crates/**"] },
   },
-  build: { target: "es2022" },
+  // Keeps light-dark() as it is. The rewritten form ignores a color-scheme set
+  // on a single element, which the theme previews rely on.
+  build: { target: "es2022", cssTarget: "chrome123" },
   test: { environment: "happy-dom", include: ["tests/**/*.test.ts"] },
 });

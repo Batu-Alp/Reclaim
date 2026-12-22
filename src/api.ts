@@ -1,12 +1,13 @@
 // Typed access to the commands in src-tauri/src/commands.rs.
 import { Channel, invoke } from "@tauri-apps/api/core";
 
-export const themes = ["system", "light", "dark"] as const;
+export const themes = ["light", "dark"] as const;
 
 export interface Settings {
   /** `null` follows the Windows language. */
   language: "en" | "tr" | null;
-  theme: (typeof themes)[number];
+  /** "system" until the user picks one, which means the Windows theme. */
+  theme: "system" | (typeof themes)[number];
 }
 
 export interface Drive {

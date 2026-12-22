@@ -140,9 +140,7 @@ it("returns to the start without an error after cancelling", async () => {
 });
 
 function pick(name: string, value: string) {
-  const input = host.querySelector<HTMLInputElement>(`input[name=${name}][value=${value}]`)!;
-  input.checked = true;
-  input.dispatchEvent(new Event("change"));
+  host.querySelector<HTMLInputElement>(`input[name=${name}][value=${value}]`)!.click();
 }
 
 it("changes language and theme at once and remembers them", async () => {
@@ -172,4 +170,17 @@ it("follows the system language until one is chosen", async () => {
   start();
   await see("Alanı ne kaplıyor?");
   language.mockRestore();
+});
+
+it("shows the Windows theme until one is picked", async () => {
+  start();
+  button("Settings").click();
+  await see("Theme");
+  const radios = [...host.querySelectorAll<HTMLInputElement>("input[name=theme]")];
+  expect(radios.map((radio) => radio.value)).toEqual(["light", "dark"]);
+  const checked = radios.find((radio) => radio.checked)!;
+  expect(settings.value.theme).toBe("system");
+  // Picking the one that is already shown makes it a choice.
+  checked.click();
+  await vi.waitFor(() => expect(savedSettings().theme).toBe(checked.value));
 });
