@@ -24,6 +24,8 @@ fn main() {
             commands::query_entries,
             commands::folder_trail,
             commands::skipped_locations,
+            commands::load_suggestions,
+            commands::open_windows_setting,
             commands::reveal_in_explorer,
         ])
         .run(tauri::generate_context!())

@@ -19,14 +19,15 @@ import { formatDate, formatNumber, formatSize, t } from "../i18n";
 import type { MessageKey } from "../messages";
 import EntryIcon from "./EntryIcon.vue";
 import FilterBar from "./FilterBar.vue";
+import SuggestionsView from "./SuggestionsView.vue";
 import VirtualList from "./VirtualList.vue";
 
 const props = defineProps<{ summary: Summary }>();
 const emit = defineEmits<{ newScan: []; error: [error: unknown] }>();
 
 type ListTab = "explore" | "files" | "folders";
-type Tab = ListTab | "skipped";
-const tabs: Tab[] = ["explore", "files", "folders", "skipped"];
+type Tab = ListTab | "suggestions" | "skipped";
+const tabs: Tab[] = ["explore", "suggestions", "files", "folders", "skipped"];
 const columns: { key: SortKey; label: MessageKey }[] = [
   { key: "name", label: "list.name" },
   { key: "size", label: "list.size" },
@@ -45,7 +46,9 @@ const sorts = ref<Record<ListTab, Sort>>({
   files: largestFirst,
   folders: largestFirst,
 });
-const listTab = computed<ListTab>(() => (tab.value === "skipped" ? "explore" : tab.value));
+const listTab = computed<ListTab>(() =>
+  tab.value === "files" || tab.value === "folders" ? tab.value : "explore",
+);
 const sort = computed(() => sorts.value[listTab.value]);
 const trail = shallowRef<Crumb[]>([
   { id: ROOT_ID, name: props.summary.path, sizeOnDisk: props.summary.sizeOnDisk },
@@ -160,6 +163,15 @@ function skipReason({ reason }: Skipped): string {
       </button>
     </nav>
 
+    <!-- Kept alive so the open explanations are still open on return. -->
+    <KeepAlive>
+      <SuggestionsView
+        v-if="tab === 'suggestions'"
+        :scan-id="summary.scanId"
+        @error="emit('error', $event)"
+      />
+    </KeepAlive>
+
     <VirtualList
       v-if="tab === 'skipped'"
       key="skipped"
@@ -175,7 +187,7 @@ function skipReason({ reason }: Skipped): string {
       </template>
     </VirtualList>
 
-    <template v-else>
+    <template v-else-if="tab !== 'suggestions'">
       <ol v-if="tab === 'explore'" class="trail">
         <li v-for="crumb in trail" :key="crumb.id">
           <button

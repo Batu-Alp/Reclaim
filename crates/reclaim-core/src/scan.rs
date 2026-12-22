@@ -1,5 +1,6 @@
 //! Parallel directory scanner.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -119,6 +120,7 @@ pub fn scan(
     let mut tree = FileTree {
         root_path: scanner.root,
         entries,
+        hardlinks: HashMap::new(),
     };
     resolve_hardlinks(&mut tree);
     tree.sum_directories();
@@ -158,6 +160,7 @@ impl<'a> Scanner<'a> {
             file_id: None,
             logical_size: 0,
             size_on_disk: 0,
+            created: 0,
             modified: 0,
             counted_elsewhere: false,
             file_count: 0,
@@ -277,6 +280,7 @@ impl<'a> Scanner<'a> {
                 file_id: raw.file_id,
                 logical_size: if is_file { raw.logical_size } else { 0 },
                 size_on_disk,
+                created: raw.created,
                 modified: raw.modified,
                 counted_elsewhere: false,
                 file_count: 0,
@@ -366,6 +370,9 @@ fn skip_reason(code: u32) -> SkipReason {
 
 fn resolve_hardlinks(tree: &mut FileTree) {
     for group in tree.hardlink_groups() {
+        if let Some(file_id) = tree.get(group[0]).file_id {
+            tree.hardlinks.insert(file_id, group.len() as u32);
+        }
         for id in &group[1..] {
             tree.entries[*id as usize].counted_elsewhere = true;
         }

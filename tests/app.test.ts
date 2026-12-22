@@ -172,6 +172,30 @@ it("follows the system language until one is chosen", async () => {
   language.mockRestore();
 });
 
+it("explains suggestions and keeps them open when switching tabs", async () => {
+  await openResults();
+  button("Suggestions").click();
+  await see("Browser cache");
+  const headings = [...host.querySelectorAll(".suggestions h2")].map((h) => h.textContent);
+  expect(headings).toEqual(["Safe", "Your call", "Don't touch"]);
+  // Only what Reclaim can delete counts as space to free.
+  expect(host.querySelector(".yourCall .group-size")?.textContent).toContain("Can free 8.9 GB");
+  expect(host.querySelector(".dontTouch .group-size")).toBeNull();
+  expect(host.querySelector(".dontTouch")?.textContent).toContain("Uses 38.0 GB");
+  expect(host.querySelectorAll(".suggestions input")).toHaveLength(0);
+
+  host.querySelector("details")!.open = true;
+  button("Folders").click();
+  await see("Program Files");
+  button("Suggestions").click();
+  await see("Browser cache");
+  expect(host.querySelector("details")!.open).toBe(true);
+  expect(calls.filter((call) => call === "load_suggestions")).toHaveLength(1);
+
+  button("Open app settings").click();
+  expect(calls).toContain("open_windows_setting");
+});
+
 it("shows the Windows theme until one is picked", async () => {
   start();
   button("Settings").click();

@@ -688,3 +688,149 @@ main {
 .skipped-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }
+
+/* Suggestions */
+.suggestions {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -24px;
+  padding: 4px 24px 32px;
+}
+
+.suggestions section {
+  max-width: 900px;
+  margin-top: 24px;
+}
+
+.suggestions section > header {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 2px 16px;
+  padding-bottom: 10px;
+}
+
+.suggestions header p {
+  grid-column: 1 / -1;
+}
+
+.group-size,
+.rule-size,
+.item-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.group-size {
+  padding-right: 17px;
+  font-weight: 600;
+}
+
+.suggestions details,
+.suggestions .none {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 0 16px;
+}
+
+.suggestions .none {
+  padding: 12px 16px;
+}
+
+.suggestions details + details {
+  border-top: 0;
+}
+
+.suggestions header + * {
+  border-radius: 8px 8px 0 0;
+}
+
+.suggestions section > :last-child {
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+.suggestions summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -16px;
+  padding: 12px 16px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.suggestions summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin: 0 3px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+
+.suggestions details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.suggestions summary:hover .rule-title {
+  text-decoration: underline;
+}
+
+.rule-title {
+  flex: 1;
+  font-weight: 600;
+}
+
+.suggestions dl {
+  display: grid;
+  grid-template-columns: 190px 1fr;
+  gap: 10px 20px;
+  max-width: 78ch;
+  margin: 4px 0 16px 22px;
+}
+
+.suggestions dt {
+  color: var(--muted);
+}
+
+.suggestions dd {
+  margin: 0;
+}
+
+.suggestions .setting {
+  display: block;
+  margin-top: 10px;
+}
+
+.suggestions li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 90px;
+  gap: 16px;
+  margin-left: 22px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+}
+
+.suggestions li .path {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  text-align: left;
+}
+
+.suggestions li .path:hover {
+  text-decoration: underline;
+}
+
+.item-size {
+  text-align: right;
+}
+
+.suggestions .more {
+  margin-left: 22px;
+  padding: 7px 0 12px;
+}

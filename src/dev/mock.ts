@@ -1,7 +1,7 @@
 // Fake backend for browser development, UI tests and screenshots.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
-import type { Drive, Page, Progress, Query, Row, Settings, Skipped, Summary } from "../api";
+import type { Drive, Page, Progress, Query, Row, Settings, Skipped, Suggestion, Summary } from "../api";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -86,6 +86,76 @@ const skipped: Skipped[] = [
   { path: "C:\\Windows\\SystemTemp", reason: { kind: "os", code: 5 } },
 ];
 
+const item = (id: number, path: string, gigabytes: number, days: number) => ({
+  id,
+  path,
+  bytes: gigabytes * GB,
+  modified: Date.now() - days * DAY_MS,
+});
+
+const suggestions: Suggestion[] = [
+  {
+    rule: "browserCache",
+    group: "safe",
+    bytes: 1.4 * GB,
+    deletable: true,
+    setting: null,
+    itemCount: 1,
+    items: [item(1, "C:\\Users\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache", 1.4, 1)],
+  },
+  {
+    rule: "tempFiles",
+    group: "safe",
+    bytes: 0.9 * GB,
+    deletable: true,
+    setting: null,
+    itemCount: 214,
+    items: [
+      item(1, "C:\\Users\\AppData\\Local\\Temp\\setup-files", 0.6, 45),
+      item(2, "C:\\Users\\AppData\\Local\\Temp\\export.tmp", 0.1, 20),
+    ],
+  },
+  {
+    rule: "downloadedInstallers",
+    group: "yourCall",
+    bytes: 8.9 * GB,
+    deletable: true,
+    setting: null,
+    itemCount: 2,
+    items: [
+      item(6, "C:\\Users\\Downloads\\linux-24.04-desktop.iso", 5.8, 410),
+      item(7, "C:\\Users\\Downloads\\photos-backup.zip", 3.1, 95),
+    ],
+  },
+  {
+    rule: "recycleBin",
+    group: "yourCall",
+    bytes: 2.2 * GB,
+    deletable: false,
+    setting: "recycleBin",
+    itemCount: 1,
+    items: [item(0, "C:\\$Recycle.Bin", 2.2, 3)],
+  },
+  {
+    rule: "installedPrograms",
+    group: "dontTouch",
+    bytes: 38 * GB,
+    deletable: false,
+    setting: "apps",
+    itemCount: 1,
+    items: [item(0, "C:\\Program Files", 38, 9)],
+  },
+  {
+    rule: "pageFile",
+    group: "dontTouch",
+    bytes: 13 * GB,
+    deletable: false,
+    setting: "virtualMemory",
+    itemCount: 1,
+    items: [item(0, "C:\\pagefile.sys", 13, 0)],
+  },
+];
+
 function runQuery({ view, filter, sort }: Query): Entry[] {
   const inView = (e: Entry) => {
     if (view.kind === "children") return e.parent === view.parent;
@@ -166,6 +236,9 @@ export function installMock(scanMs = 2500) {
         return trail(args.id as number);
       case "skipped_locations":
         return page(skipped, offset, limit);
+      case "load_suggestions":
+        return suggestions;
+      case "open_windows_setting":
       case "reveal_in_explorer":
         return;
     }
