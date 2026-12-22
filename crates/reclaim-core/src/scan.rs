@@ -8,6 +8,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use serde::Serialize;
 use windows_sys::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND,
 };
@@ -44,7 +45,8 @@ pub struct ScanOptions {
 
 /// Running totals. Hardlinks are only resolved at the end, so `size_on_disk`
 /// can be higher here than in the final result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub files: u64,
     pub directories: u64,
@@ -91,7 +93,10 @@ pub fn scan(
     }
 
     let scanner = Scanner::new(root, options, cancel);
-    let threads = thread::available_parallelism().map_or(4, |n| n.get().min(MAX_THREADS));
+    // Using every core made the UI drop frames for up to several seconds in
+    // measurements. With half of them the pauses stayed well below a second.
+    let threads =
+        thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, MAX_THREADS));
     thread::scope(|scope| {
         for _ in 0..threads {
             scope.spawn(|| scanner.work());

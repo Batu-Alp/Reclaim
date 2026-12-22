@@ -9,8 +9,8 @@ use std::process::Command;
 use std::ptr::{null, null_mut};
 
 use reclaim_core::{
-    CancelToken, Entry, EntryId, EntryKind, FileTree, ScanError, ScanOptions, ScanResult,
-    SkipReason, scan,
+    CancelToken, Entry, EntryId, EntryKind, FileTree, Query, ScanError, ScanOptions, ScanResult,
+    SkipReason, View, scan,
 };
 use tempfile::TempDir;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -125,8 +125,14 @@ fn largest_items_come_first() {
             .collect()
     };
 
-    assert_eq!(names(tree.largest_files(2)), ["b.bin", "medium.bin"]);
-    assert_eq!(names(tree.largest_directories(9)), ["big", "small"]);
+    assert_eq!(
+        names(tree.query(&Query::new(View::Files))),
+        ["b.bin", "medium.bin", "s.bin"]
+    );
+    assert_eq!(
+        names(tree.query(&Query::new(View::Folders))),
+        ["big", "small"]
+    );
 }
 
 #[test]
@@ -158,7 +164,7 @@ fn hardlinks_are_counted_once() {
             allocated_size(&dir.path().join("b/original.bin"))
         );
         assert_eq!(tree.root().file_count, 2);
-        assert_eq!(tree.largest_files(9).len(), 1);
+        assert_eq!(tree.query(&Query::new(View::Files)).len(), 1);
         // The same path is credited every time.
         assert!(!find(&tree, "a/link.bin").1.counted_elsewhere);
         assert!(find(&tree, "b/original.bin").1.counted_elsewhere);
@@ -335,7 +341,7 @@ fn long_and_unicode_paths_work() {
 
     let result = scan_dir(dir.path());
     assert!(result.skipped.is_empty());
-    let file = result.tree.largest_files(1)[0];
+    let file = result.tree.query(&Query::new(View::Files))[0];
     assert_eq!(result.tree.path(file), path);
 }
 

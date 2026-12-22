@@ -2,13 +2,16 @@
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
 
 /// Index of an entry in its [`FileTree`].
 pub type EntryId = u32;
 
 /// Why the contents of a location are not part of the results.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "code")]
 pub enum SkipReason {
     AccessDenied,
     /// Listing the folder would fetch its contents from the cloud provider.
@@ -19,7 +22,8 @@ pub enum SkipReason {
     Os(u32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum EntryKind {
     File,
     /// A file whose content is not fully stored on this machine.
@@ -59,6 +63,12 @@ impl Entry {
         matches!(self.kind, EntryKind::File | EntryKind::CloudFile)
     }
 
+    /// Last write time in milliseconds since 1970.
+    pub fn modified_unix_ms(&self) -> i64 {
+        const UNIX_EPOCH_AS_FILETIME: i64 = 116_444_736_000_000_000;
+        (self.modified - UNIX_EPOCH_AS_FILETIME) / 10_000
+    }
+
     /// What this entry adds to the totals of its parent.
     fn contribution(&self) -> (u64, u64) {
         if self.counted_elsewhere {
@@ -66,6 +76,15 @@ impl Entry {
         } else {
             (self.logical_size, self.size_on_disk)
         }
+    }
+}
+
+/// The path as users know it, without the `\\\\?\\` prefix used internally.
+pub fn display_path(path: &Path) -> String {
+    let path = path.display().to_string();
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned(),
     }
 }
 
@@ -112,33 +131,6 @@ impl FileTree {
         let mut path = self.root_path.clone();
         path.extend(self.names_from_root(id));
         path
-    }
-
-    /// Files using the most disk space, largest first.
-    pub fn largest_files(&self, limit: usize) -> Vec<EntryId> {
-        self.largest(limit, |e| e.is_file() && !e.counted_elsewhere)
-    }
-
-    /// Directories using the most disk space, largest first, without the root.
-    pub fn largest_directories(&self, limit: usize) -> Vec<EntryId> {
-        self.largest(limit, |e| {
-            e.kind == EntryKind::Directory && e.parent.is_some()
-        })
-    }
-
-    fn largest(&self, limit: usize, keep: impl Fn(&Entry) -> bool) -> Vec<EntryId> {
-        let mut ids: Vec<EntryId> = self
-            .iter()
-            .filter(|(_, e)| keep(e))
-            .map(|(id, _)| id)
-            .collect();
-        let key = |id: &EntryId| (std::cmp::Reverse(self.get(*id).size_on_disk), *id);
-        if limit < ids.len() {
-            ids.select_nth_unstable_by_key(limit, key);
-            ids.truncate(limit);
-        }
-        ids.sort_unstable_by_key(key);
-        ids
     }
 
     fn names_from_root(&self, id: EntryId) -> Vec<&OsStr> {
