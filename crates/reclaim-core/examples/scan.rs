@@ -4,7 +4,9 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use reclaim_core::{CancelToken, EntryId, FileTree, ScanOptions, SkipReason, scan};
+use reclaim_core::{
+    CancelToken, EntryId, FileTree, Query, ScanOptions, SkipReason, View, display_path, scan,
+};
 
 const ROWS: usize = 15;
 
@@ -44,31 +46,29 @@ fn main() -> ExitCode {
         total.file_count,
         started.elapsed().as_secs_f64()
     );
-    print_rows("Largest folders", tree, &tree.largest_directories(ROWS));
-    print_rows("Largest files", tree, &tree.largest_files(ROWS));
+    print_rows("Largest folders", tree, &largest(tree, View::Folders));
+    print_rows("Largest files", tree, &largest(tree, View::Files));
 
     if !result.skipped.is_empty() {
         println!("\nCould not be scanned: {}", result.skipped.len());
         for (id, reason) in result.skipped.iter().take(ROWS) {
-            println!("  {}  {}", describe(*reason), display_path(tree, *id));
+            println!("  {}  {}", describe(*reason), display_path(&tree.path(*id)));
         }
     }
     ExitCode::SUCCESS
+}
+
+fn largest(tree: &FileTree, view: View) -> Vec<EntryId> {
+    let mut ids = tree.query(&Query::new(view));
+    ids.truncate(ROWS);
+    ids
 }
 
 fn print_rows(title: &str, tree: &FileTree, ids: &[EntryId]) {
     println!("\n{title}");
     for id in ids {
         let size = format_size(tree.get(*id).size_on_disk);
-        println!("  {size:>10}  {}", display_path(tree, *id));
-    }
-}
-
-fn display_path(tree: &FileTree, id: EntryId) -> String {
-    let path = tree.path(id).display().to_string();
-    match path.strip_prefix(r"\\?\UNC\") {
-        Some(share) => format!(r"\\{share}"),
-        None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned(),
+        println!("  {size:>10}  {}", display_path(&tree.path(*id)));
     }
 }
 

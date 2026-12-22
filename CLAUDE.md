@@ -8,6 +8,11 @@ Windows disk analysis and cleanup app. Phases and design decisions are in `PLAN.
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+npm test
+npm run build          # type check + UI bundle; tauri needs dist/ to compile
+npm run app            # run the app in development
+npm run app:build      # release exe in target/release
+npm run dev            # UI only, in a browser with fake data
 cargo run --release --example scan -- "<folder>"
 ```
 
@@ -28,6 +33,12 @@ cargo run --release --example scan -- "<folder>"
 - Report size on disk. Do not follow links or count hardlinks twice.
 - Never open or read cloud-only files.
 - Do not require admin rights. Report unreadable locations.
+
+## UI rules
+
+- Every text goes in `src/messages.ts`, in English and Turkish.
+- The UI refers to scanned items by id, never by path. Lists are paged.
+- Keep the CSP strict: no remote resources, inline scripts or inline images.
 
 ## Working rules
 

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
@@ -18,9 +18,16 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_BACKUP_SEMANTICS,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo,
-    FileIdExtdDirectoryInfo, GetCompressedFileSizeW, GetFileInformationByHandleEx,
-    INVALID_FILE_SIZE, OPEN_EXISTING,
+    FileIdExtdDirectoryInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW,
+    GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW, INVALID_FILE_SIZE,
+    OPEN_EXISTING,
 };
+
+use crate::drives::DriveKind;
+
+// Values returned by GetDriveTypeW.
+const DRIVE_REMOVABLE: u32 = 2;
+const DRIVE_FIXED: u32 = 3;
 
 /// Set on tags that stand for another location: junctions, symlinks, mount points.
 const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
@@ -142,6 +149,55 @@ pub fn size_on_disk(path: &Path) -> Option<u64> {
         return None;
     }
     Some(u64::from(high) << 32 | u64::from(low))
+}
+
+/// Roots of all local drives, including removable ones without a disk.
+pub fn drive_roots() -> Vec<(PathBuf, DriveKind)> {
+    // SAFETY: no preconditions.
+    let mask = unsafe { GetLogicalDrives() };
+    ('A'..='Z')
+        .enumerate()
+        .filter(|(bit, _)| mask & (1 << bit) != 0)
+        .filter_map(|(_, letter)| {
+            let root = PathBuf::from(format!(r"{letter}:\"));
+            // SAFETY: the path is null-terminated.
+            let kind = match unsafe { GetDriveTypeW(to_wide(root.as_os_str()).as_ptr()) } {
+                DRIVE_FIXED => DriveKind::Fixed,
+                DRIVE_REMOVABLE => DriveKind::Removable,
+                _ => return None,
+            };
+            Some((root, kind))
+        })
+        .collect()
+}
+
+/// Total and free bytes of a drive, or `None` if it is not ready.
+pub fn disk_space(root: &Path) -> Option<(u64, u64)> {
+    let root = to_wide(root.as_os_str());
+    let (mut total, mut free) = (0, 0);
+    // SAFETY: the path is null-terminated and the outputs outlive the call.
+    let ok = unsafe { GetDiskFreeSpaceExW(root.as_ptr(), null_mut(), &mut total, &mut free) };
+    (ok != 0).then_some((total, free))
+}
+
+pub fn volume_label(root: &Path) -> Option<String> {
+    let root = to_wide(root.as_os_str());
+    let mut label = [0u16; 261];
+    // SAFETY: the path is null-terminated and the buffer size is correct.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            label.as_mut_ptr(),
+            label.len() as u32,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            0,
+        )
+    };
+    let length = label.iter().position(|c| *c == 0)?;
+    (ok != 0).then(|| String::from_utf16_lossy(&label[..length]))
 }
 
 /// Compares names the way Windows does: ordinal and case-insensitive.

@@ -36,10 +36,10 @@ and aggregated treemap data.
 | # | Branch | Done when |
 |---|---|---|
 | 1 | `feat/scan-engine` | Size, hardlink, junction, unreadable folder and cancel tests pass. A small CLI can scan a folder. |
-| 2 | `feat/results-ui` | Home screen, list and filters work. The UI stays responsive during a scan. |
+| 2 | `feat/results-ui` | Home screen, list, filters and a settings screen for language and theme work. The UI stays responsive during a scan. |
 | 3 | `feat/suggestion-rules` | Every rule and protected path is tested. Explanations exist in Turkish and English. |
 | 4 | `feat/deletion-flow` | Deletion, changed-file and does-not-fit-in-bin tests pass in a fake folder. History works. |
-| 5 | `feat/treemap-and-themes` | Treemap, themes and snow mode work. Snow pauses when minimized, on battery, or when Windows animations are off. |
+| 5 | `feat/treemap-and-snow` | Treemap works. Settings gain snow mode (off by default) and excluded folders. Snow pauses when minimized, on battery, or when Windows animations are off. |
 | 6 | `chore/release-setup` | English and Turkish README, CI and installer are ready. |
 
 ## Out of scope

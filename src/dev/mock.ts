@@ -1,0 +1,175 @@
+// Fake backend for browser development, UI tests and screenshots.
+import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Channel } from "@tauri-apps/api/core";
+import type { Drive, Page, Progress, Query, Row, Settings, Skipped, Summary } from "../api";
+
+const MB = 1024 ** 2;
+const GB = 1024 ** 3;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const drives: Drive[] = [
+  { path: "C:\\", label: "Windows", kind: "fixed", totalBytes: 238 * GB, freeBytes: 14 * GB },
+  { path: "D:\\", label: "Archive", kind: "fixed", totalBytes: 931 * GB, freeBytes: 402 * GB },
+  { path: "E:\\", label: "", kind: "removable", totalBytes: 58 * GB, freeBytes: 51 * GB },
+];
+
+interface Entry extends Row {
+  parent: number;
+  category: string;
+}
+
+const entries: Entry[] = [];
+
+function add(parent: number, name: string, size: number, days: number, extra: Partial<Entry> = {}) {
+  const above = entries[parent];
+  const location = above ? `${above.location}${above.location.endsWith("\\") ? "" : "\\"}${above.name}` : "";
+  const entry: Entry = {
+    id: entries.length,
+    parent,
+    name,
+    location: location.replace(/^\\/, ""),
+    kind: "file",
+    sizeOnDisk: size,
+    modified: Date.now() - days * DAY_MS,
+    countedElsewhere: false,
+    incomplete: false,
+    fileCount: 0,
+    category: "other",
+    ...extra,
+  };
+  entries.push(entry);
+  return entry.id;
+}
+
+const folder = { kind: "directory" } as const;
+const root = add(-1, "C:", 0, 0, folder);
+const users = add(root, "Users", 0, 3, folder);
+const videos = add(users, "Videos", 0, 40, folder);
+add(videos, "holiday-2023.mp4", 18.4 * GB, 820, { category: "video" });
+add(videos, "birthday.mov", 6.2 * GB, 200, { category: "video" });
+const downloads = add(users, "Downloads", 0, 1, folder);
+add(downloads, "linux-24.04-desktop.iso", 5.8 * GB, 410, { category: "diskImage" });
+add(downloads, "photos-backup.zip", 3.1 * GB, 95, { category: "archive" });
+add(downloads, "setup.exe", 240 * MB, 12, { category: "program" });
+const documents = add(users, "Documents", 0, 2, folder);
+add(documents, "thesis.pdf", 42 * MB, 900, { category: "document" });
+add(documents, "report.docx", 0, 20, { category: "document", kind: "cloudFile" });
+for (let i = 1; i <= 400; i++) {
+  add(documents, `scan-${String(i).padStart(3, "0")}.jpg`, (3 + (i % 7)) * MB, i, { category: "image" });
+}
+const windows = add(root, "Windows", 0, 5, folder);
+add(windows, "system.dat", 21 * GB, 5);
+add(windows, "system-link.dat", 300 * MB, 5, { countedElsewhere: true });
+add(root, "Program Files", 38 * GB, 9, { ...folder, fileCount: 51_204 });
+add(root, "System Volume Information", 0, 1, { ...folder, incomplete: true });
+add(root, "Documents and Settings", 0, 900, { kind: "link" });
+add(root, "pagefile.sys", 13 * GB, 0);
+
+for (const entry of [...entries].reverse()) {
+  const parent = entries[entry.parent];
+  if (!parent) continue;
+  if (!entry.countedElsewhere) parent.sizeOnDisk += entry.sizeOnDisk;
+  parent.fileCount += entry.kind === "directory" ? entry.fileCount : 1;
+}
+
+const summary: Summary = {
+  scanId: 1,
+  path: "C:\\",
+  sizeOnDisk: entries[root]!.sizeOnDisk,
+  fileCount: entries[root]!.fileCount,
+  skippedCount: 2,
+  drive: drives[0]!,
+};
+
+const skipped: Skipped[] = [
+  { path: "C:\\System Volume Information", reason: { kind: "accessDenied" } },
+  { path: "C:\\Windows\\SystemTemp", reason: { kind: "os", code: 5 } },
+];
+
+function runQuery({ view, filter, sort }: Query): Entry[] {
+  const inView = (e: Entry) => {
+    if (view.kind === "children") return e.parent === view.parent;
+    if (view.kind === "folders") return e.kind === "directory" && e.id !== root;
+    return (e.kind === "file" || e.kind === "cloudFile") && !e.countedElsewhere;
+  };
+  const key = { size: "sizeOnDisk", name: "name", modified: "modified" } as const;
+  const field = key[sort.key];
+  return entries
+    .filter(
+      (e) =>
+        inView(e) &&
+        (!filter.category || e.category === filter.category) &&
+        e.sizeOnDisk >= (filter.minSizeOnDisk ?? 0) &&
+        e.modified >= (filter.modifiedAfter ?? -Infinity) &&
+        e.modified < (filter.modifiedBefore ?? Infinity),
+    )
+    .sort((a, b) => (a[field] < b[field] ? -1 : 1) * (sort.descending ? -1 : 1));
+}
+
+function trail(id: number) {
+  const crumbs = [];
+  for (let e = entries[id]; e; e = entries[e.parent]) {
+    crumbs.unshift({ id: e.id, name: e.id === root ? summary.path : e.name, sizeOnDisk: e.sizeOnDisk });
+  }
+  return crumbs;
+}
+
+const page = <T>(rows: T[], offset: number, limit: number): Page<T> => ({
+  total: rows.length,
+  rows: rows.slice(offset, offset + limit),
+});
+
+/** `scanMs` is how long the fake scan takes. */
+export function installMock(scanMs = 2500) {
+  let cancelled = false;
+  let settings: Settings = { language: null, theme: "system" };
+  const calls: string[] = [];
+
+  async function runScan(onProgress: Channel<Progress>): Promise<Summary> {
+    cancelled = false;
+    const steps = 20;
+    for (let step = 1; step <= steps; step++) {
+      await new Promise((resolve) => setTimeout(resolve, scanMs / steps));
+      if (cancelled) throw { kind: "cancelled" };
+      onProgress.onmessage({
+        files: Math.round((summary.fileCount * step) / steps),
+        directories: 300 * step,
+        sizeOnDisk: (summary.sizeOnDisk * step) / steps,
+      });
+    }
+    return summary;
+  }
+
+  mockIPC((command, payload) => {
+    calls.push(command);
+    const args = payload as Record<string, unknown>;
+    const offset = args?.offset as number;
+    const limit = args?.limit as number;
+    switch (command) {
+      case "load_settings":
+        return settings;
+      case "save_settings":
+        settings = args.settings as Settings;
+        return;
+      case "list_drives":
+        return drives;
+      case "pick_folder":
+        return "C:\\Users";
+      case "start_scan":
+        return runScan(args.onProgress as Channel<Progress>);
+      case "cancel_scan":
+        cancelled = true;
+        return;
+      case "query_entries":
+        return page(runQuery(args.query as Query), offset, limit);
+      case "folder_trail":
+        return trail(args.id as number);
+      case "skipped_locations":
+        return page(skipped, offset, limit);
+      case "reveal_in_explorer":
+        return;
+    }
+    throw new Error(`unknown command ${command}`);
+  });
+  return { calls, savedSettings: () => settings };
+}
