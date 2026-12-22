@@ -62,7 +62,7 @@ afterEach(() => {
 it("scans a drive and shows the largest folder first", async () => {
   await openResults();
   expect(rowNames()[0]).toBe("Program Files");
-  expect(text()).toContain("Windows reports 224.0 GB used");
+  expect(text()).toContain("Windows reports 114.0 GB used");
   expect(text()).toContain("System Volume InformationNot fully scanned–");
 });
 

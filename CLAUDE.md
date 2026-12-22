@@ -12,6 +12,7 @@ npm test
 npm run build          # type check + UI bundle; tauri needs dist/ to compile
 npm run app            # run the app in development
 npm run app:build      # release exe in target/release
+npm run app:installer  # NSIS installer in target/release/bundle/nsis
 npm run dev            # UI only, in a browser with fake data
 cargo run --release --example scan -- "<folder>"
 ```
@@ -49,5 +50,7 @@ cargo run --release --example scan -- "<folder>"
 - Do not start the next phase without approval.
 - Test deletion only in a fake folder created for the test.
 - The app makes no network requests.
+- Do not add or run GitHub Actions without approval.
+- `README.md` and `README.tr.md` say the same. Screenshots come from `npm run dev`.
 - This repo is public: no personal paths or real file names in code, tests or screenshots.
 - One branch per phase (names in `PLAN.md`), Conventional Commits.

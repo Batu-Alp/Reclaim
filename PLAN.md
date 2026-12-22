@@ -52,7 +52,7 @@ and aggregated treemap data.
 | 3 | `feat/suggestion-rules` | Every rule and protected path is tested. Explanations exist in Turkish and English. |
 | 4 | `feat/deletion-flow` | Deletion, changed-file and does-not-fit-in-bin tests pass in a fake folder. History works. |
 | 5 | `feat/treemap-and-snow` | Treemap works. Settings gain snow mode (off by default) and excluded folders. Snow pauses when minimized, on battery, or when Windows animations are off. |
-| 6 | `chore/release-setup` | English and Turkish README, CI and installer are ready. |
+| 6 | `chore/release-setup` | English and Turkish README and an installer that needs no admin rights are ready. No CI: the checks run locally. |
 
 ## Out of scope
 

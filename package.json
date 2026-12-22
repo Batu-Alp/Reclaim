@@ -10,6 +10,7 @@
     "test": "vitest run",
     "app": "tauri dev",
     "app:build": "tauri build --no-bundle",
+    "app:installer": "tauri build",
     "tauri": "tauri"
   },
   "dependencies": {
