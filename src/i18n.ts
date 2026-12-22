@@ -27,6 +27,12 @@ const decimal = computed(
 );
 const date = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium" }));
 
+const dateTime = computed(
+  () => new Intl.DateTimeFormat(locale.value, { dateStyle: "medium", timeStyle: "short" }),
+);
+
+export const formatDateTime = (unixMs: number) => dateTime.value.format(unixMs);
+
 export const formatNumber = (value: number) => integer.value.format(value);
 
 /** Uses 1024-based units, like File Explorer. */

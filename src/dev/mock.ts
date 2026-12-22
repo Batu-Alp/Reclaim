@@ -1,7 +1,7 @@
 // Fake backend for browser development, UI tests and screenshots.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { Channel } from "@tauri-apps/api/core";
-import type { Drive, Page, Progress, Query, Row, Settings, Skipped, Suggestion, Summary } from "../api";
+import type { DeletionProgress, Drive, History, Page, Review, Progress, Query, Row, Settings, Skipped, Suggestion, Summary } from "../api";
 
 const MB = 1024 ** 2;
 const GB = 1024 ** 3;
@@ -34,6 +34,8 @@ function add(parent: number, name: string, size: number, days: number, extra: Pa
     countedElsewhere: false,
     incomplete: false,
     fileCount: 0,
+    blocked: null,
+    moved: false,
     category: "other",
     ...extra,
   };
@@ -43,9 +45,9 @@ function add(parent: number, name: string, size: number, days: number, extra: Pa
 
 const folder = { kind: "directory" } as const;
 const root = add(-1, "C:", 0, 0, folder);
-const users = add(root, "Users", 0, 3, folder);
+const users = add(root, "Users", 0, 3, { ...folder, blocked: "systemFolder" });
 const videos = add(users, "Videos", 0, 40, folder);
-add(videos, "holiday-2023.mp4", 18.4 * GB, 820, { category: "video" });
+add(videos, "holiday-2023.mp4", 16.2 * GB, 820, { category: "video" });
 add(videos, "birthday.mov", 6.2 * GB, 200, { category: "video" });
 const downloads = add(users, "Downloads", 0, 1, folder);
 add(downloads, "linux-24.04-desktop.iso", 5.8 * GB, 410, { category: "diskImage" });
@@ -57,13 +59,17 @@ add(documents, "report.docx", 0, 20, { category: "document", kind: "cloudFile" }
 for (let i = 1; i <= 400; i++) {
   add(documents, `scan-${String(i).padStart(3, "0")}.jpg`, (3 + (i % 7)) * MB, i, { category: "image" });
 }
-const windows = add(root, "Windows", 0, 5, folder);
-add(windows, "system.dat", 21 * GB, 5);
+const windows = add(root, "Windows", 0, 5, { ...folder, blocked: "windows" });
+add(windows, "system.dat", 21 * GB, 5, { blocked: "windows" });
 add(windows, "system-link.dat", 300 * MB, 5, { countedElsewhere: true });
-add(root, "Program Files", 38 * GB, 9, { ...folder, fileCount: 51_204 });
-add(root, "System Volume Information", 0, 1, { ...folder, incomplete: true });
-add(root, "Documents and Settings", 0, 900, { kind: "link" });
-add(root, "pagefile.sys", 13 * GB, 0);
+add(root, "Program Files", 38 * GB, 9, { ...folder, fileCount: 51_204, blocked: "programs" });
+add(root, "System Volume Information", 0, 1, { ...folder, incomplete: true, blocked: "windows" });
+add(root, "Documents and Settings", 0, 900, { kind: "link", blocked: "link" });
+add(root, "pagefile.sys", 13 * GB, 0, { blocked: "windows" });
+const appData = add(users, "AppData", 0, 1, { ...folder, blocked: "systemFolder" });
+const browserCache = add(appData, "Cache", 1.4 * GB, 1, { ...folder, fileCount: 9_120 });
+const setupFiles = add(appData, "setup-files", 0.6 * GB, 45, { ...folder, fileCount: 312 });
+const exportFile = add(appData, "export.tmp", 0.1 * GB, 20);
 
 for (const entry of [...entries].reverse()) {
   const parent = entries[entry.parent];
@@ -101,7 +107,7 @@ const suggestions: Suggestion[] = [
     deletable: true,
     setting: null,
     itemCount: 1,
-    items: [item(1, "C:\\Users\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache", 1.4, 1)],
+    items: [item(browserCache, "C:\\Users\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache", 1.4, 1)],
   },
   {
     rule: "tempFiles",
@@ -111,8 +117,8 @@ const suggestions: Suggestion[] = [
     setting: null,
     itemCount: 214,
     items: [
-      item(1, "C:\\Users\\AppData\\Local\\Temp\\setup-files", 0.6, 45),
-      item(2, "C:\\Users\\AppData\\Local\\Temp\\export.tmp", 0.1, 20),
+      item(setupFiles, "C:\\Users\\AppData\\Local\\Temp\\setup-files", 0.6, 45),
+      item(exportFile, "C:\\Users\\AppData\\Local\\Temp\\export.tmp", 0.1, 20),
     ],
   },
   {
@@ -194,6 +200,56 @@ export function installMock(scanMs = 2500) {
   let cancelled = false;
   let settings: Settings = { language: null, theme: "system" };
   const calls: string[] = [];
+  let planned: Review["items"] = [];
+  const history: History = { movedBytes: 0, freedBytes: 0, total: 0, entries: [] };
+
+  function review(ids: number[]): Review {
+    const all = ids.map((id) => {
+      const known = suggestions.find((s) => s.deletable && s.items.some((i) => i.id === id));
+      const suggested = known?.items.find((i) => i.id === id);
+      const entry = entries[id]!;
+      return {
+        id,
+        path: suggested?.path ?? `${entry.location}\\${entry.name}`,
+        bytes: suggested?.bytes ?? entry.sizeOnDisk,
+        isFolder: entry.kind === "directory",
+        rule: known?.rule ?? null,
+        blocked: entry.blocked,
+      };
+    });
+    planned = all.filter((item) => !item.blocked);
+    const bytes = planned.reduce((sum, item) => sum + item.bytes, 0);
+    return { planId: 1, items: all, bytes, toFree: bytes, bin: "ready" };
+  }
+
+  /** Everything works except for the last of several items, which is in use. */
+  async function runDeletion(onProgress: Channel<DeletionProgress>) {
+    const items = planned.splice(0);
+    const result = { movedCount: 0, movedBytes: 0, toFree: 0, left: [] as object[] };
+    for (const [done, item] of items.entries()) {
+      onProgress.onmessage({ done, total: items.length });
+      await new Promise((resolve) => setTimeout(resolve, scanMs / 5));
+      const reason = done > 0 && done === items.length - 1 ? ({ kind: "inUse" } as const) : null;
+      if (reason) {
+        result.left.push({ path: item.path, reason });
+      } else {
+        entries[item.id]!.moved = true;
+        result.movedCount += 1;
+        result.movedBytes += item.bytes;
+        result.toFree += item.bytes;
+        history.movedBytes += item.bytes;
+      }
+      history.total += 1;
+      history.entries.unshift({
+        time: Date.now(),
+        path: item.path,
+        bytes: item.bytes,
+        status: reason ? "left" : "inBin",
+        reason,
+      });
+    }
+    return result;
+  }
 
   async function runScan(onProgress: Channel<Progress>): Promise<Summary> {
     cancelled = false;
@@ -238,6 +294,12 @@ export function installMock(scanMs = 2500) {
         return page(skipped, offset, limit);
       case "load_suggestions":
         return suggestions;
+      case "prepare_deletion":
+        return review(args.ids as number[]);
+      case "start_deletion":
+        return runDeletion(args.onProgress as Channel<DeletionProgress>);
+      case "load_history":
+        return history;
       case "open_windows_setting":
       case "reveal_in_explorer":
         return;

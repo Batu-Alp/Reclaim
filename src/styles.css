@@ -122,11 +122,16 @@ button.quiet {
   min-height: 0;
 }
 
-.open-settings {
+.open-settings,
+.open-history {
   position: absolute;
   top: 21px;
   right: 24px;
   z-index: 1;
+}
+
+.open-history {
+  right: 64px;
 }
 
 .icon-button {
@@ -431,8 +436,8 @@ main {
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
-  /* Room for the settings button. */
-  padding-right: 44px;
+  /* Room for the history and settings buttons. */
+  padding-right: 84px;
 }
 
 .results-head h1 {
@@ -561,7 +566,7 @@ main {
 
 .row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr) 130px 120px 34px;
+  grid-template-columns: 16px 18px minmax(0, 1fr) 130px 120px 34px;
   align-items: center;
   gap: 14px;
   height: 100%;
@@ -667,6 +672,7 @@ main {
 }
 
 .reveal svg,
+.lock,
 .entry-icon {
   display: block;
   fill: none;
@@ -676,6 +682,7 @@ main {
   stroke-linecap: round;
 }
 
+.lock,
 .entry-icon {
   color: var(--muted);
 }
@@ -828,6 +835,139 @@ main {
 
 .item-size {
   text-align: right;
+}
+
+.suggestions li.selectable {
+  grid-template-columns: 16px minmax(0, 1fr) auto 90px;
+}
+
+.select-shown {
+  margin: 0 0 6px 14px;
+}
+
+/* Selecting and deleting */
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  align-self: center;
+  accent-color: var(--accent);
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -24px;
+  padding: 10px 24px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+
+.selection-bar span {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+dialog.wide {
+  width: 760px;
+  max-height: calc(100vh - 48px);
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+dialog.wide::backdrop {
+  background: rgb(0 0 0 / 0.42);
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: calc(100vh - 50px);
+  padding: 24px;
+}
+
+.dialog-body h2 {
+  font-size: 20px;
+}
+
+.dialog-body h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.totals {
+  display: flex;
+  gap: 48px;
+  margin: 0;
+}
+
+.totals dt {
+  color: var(--muted);
+}
+
+.totals dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.items {
+  min-height: 72px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.items li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 16px;
+  padding: 8px 12px;
+}
+
+.items li + li {
+  border-top: 1px solid var(--border);
+}
+
+.items .item-size {
+  min-width: 70px;
+}
+
+.history li {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.reason,
+.warning {
+  color: var(--warn);
+}
+
+.dialog-body progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+button.danger {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: var(--accent-text);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .suggestions .more {

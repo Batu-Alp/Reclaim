@@ -77,6 +77,78 @@ export interface Row {
   countedElsewhere: boolean;
   incomplete: boolean;
   fileCount: number;
+  /** Why it cannot be selected. */
+  blocked: Protection | null;
+  /** In the Recycle Bin since the scan. */
+  moved: boolean;
+}
+
+export type Protection =
+  | "windows"
+  | "programs"
+  | "wsl"
+  | "appModules"
+  | "cloud"
+  | "systemFolder"
+  | "unknown"
+  | "link";
+
+export type LeftReason =
+  | {
+      kind:
+        | "protected"
+        | "changed"
+        | "missing"
+        | "inUse"
+        | "accessDenied"
+        | "noBin"
+        | "binFull"
+        | "unsupportedPath"
+        | "cancelled"
+        | "noHistory";
+    }
+  | { kind: "os"; code: number };
+
+export interface Review {
+  planId: number;
+  items: {
+    id: number;
+    path: string;
+    bytes: number;
+    isFolder: boolean;
+    rule: Suggestion["rule"] | null;
+    blocked: Protection | null;
+  }[];
+  bytes: number;
+  toFree: number;
+  bin: "ready" | "missing" | "tooSmall";
+}
+
+export interface DeletionProgress {
+  done: number;
+  total: number;
+}
+
+export interface DeletionResult {
+  movedCount: number;
+  movedBytes: number;
+  toFree: number;
+  left: { path: string; reason: LeftReason }[];
+}
+
+export interface HistoryEntry {
+  time: number;
+  path: string;
+  bytes: number;
+  status: "inBin" | "restored" | "onDrive" | "gone" | "left" | "unknown";
+  reason: LeftReason | null;
+}
+
+export interface History {
+  movedBytes: number;
+  freedBytes: number;
+  total: number;
+  entries: HistoryEntry[];
 }
 
 export interface Page<T> {
@@ -132,6 +204,7 @@ export const saveSettings = (settings: Settings) => invoke<void>("save_settings"
 
 export const listDrives = () => invoke<Drive[]>("list_drives");
 export const pickFolder = () => invoke<string | null>("pick_folder");
+/** Also stops a deletion after the current item. */
 export const cancelScan = () => invoke<void>("cancel_scan");
 
 export function startScan(path: string, onProgress: (progress: Progress) => void) {
@@ -151,6 +224,19 @@ export const skippedLocations = (scanId: number, offset: number, limit: number) 
 
 export const loadSuggestions = (scanId: number) =>
   invoke<Suggestion[]>("load_suggestions", { scanId });
+
+/** Collects the selected items for one last look. Moves nothing. */
+export const prepareDeletion = (scanId: number, ids: number[]) =>
+  invoke<Review>("prepare_deletion", { scanId, ids });
+
+/** Moves what the review showed. Works once per review. */
+export function startDeletion(planId: number, onProgress: (progress: DeletionProgress) => void) {
+  const channel = new Channel<DeletionProgress>();
+  channel.onmessage = onProgress;
+  return invoke<DeletionResult>("start_deletion", { planId, onProgress: channel });
+}
+
+export const loadHistory = () => invoke<History>("load_history");
 
 export const openWindowsSetting = (setting: WindowsSetting) =>
   invoke<void>("open_windows_setting", { setting });

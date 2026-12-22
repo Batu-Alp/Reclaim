@@ -4,27 +4,31 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use reclaim_core::{
-    Drive, Entry, EntryId, EntryKind, FileTree, Group, Item, Progress, Query, Rule, ScanError,
-    ScanOptions, SkipReason, View, WindowsSetting, display_path, drive_of_root, drives, scan,
+    Bin, Drive, Entry, EntryId, EntryKind, FileTree, Group, Item, KnownPaths, LeftReason, Mover,
+    Progress, Protection, Query, Rule, ScanError, ScanOptions, SkipReason, Suggestion, View,
+    WindowsSetting, display_path, drive_of_root, drives, scan, space_to_free, without_nested,
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::history::{self, History, Log};
 use crate::settings::{self, Settings};
-use crate::state::{AppState, Scan};
+use crate::state::{AppState, PlannedItem, Scan};
 
 const MAX_PAGE: usize = 500;
 const MAX_SUGGESTED_ITEMS: usize = 100;
+const MAX_HISTORY: usize = 500;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "message")]
 pub enum CommandError {
     Cancelled,
-    /// Another scan is still running.
+    /// A scan or a deletion is still running.
     Busy,
     /// The request refers to a scan that has been replaced.
     Outdated,
@@ -58,6 +62,65 @@ pub struct Row {
     counted_elsewhere: bool,
     incomplete: bool,
     file_count: u32,
+    /// Why it cannot be selected.
+    blocked: Option<Protection>,
+    /// In the Recycle Bin since the scan.
+    moved: bool,
+}
+
+/// What the user sees before anything is moved.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Review {
+    plan_id: u32,
+    items: Vec<ReviewItem>,
+    /// Size on disk of everything that can be moved.
+    bytes: u64,
+    to_free: u64,
+    bin: BinState,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewItem {
+    id: EntryId,
+    path: String,
+    bytes: u64,
+    is_folder: bool,
+    /// The suggestion it belongs to. Nothing is known about other items.
+    rule: Option<Rule>,
+    blocked: Option<Protection>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BinState {
+    Ready,
+    Missing,
+    TooSmall,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct DeletionProgress {
+    done: usize,
+    total: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletionResult {
+    moved_count: usize,
+    /// Moved to the Recycle Bin, by size on disk.
+    moved_bytes: u64,
+    /// Not free yet. This is what emptying the bin will free.
+    to_free: u64,
+    left: Vec<LeftItem>,
+}
+
+#[derive(Serialize)]
+pub struct LeftItem {
+    path: String,
+    reason: LeftReason,
 }
 
 #[derive(Serialize)]
@@ -175,7 +238,7 @@ pub fn start_scan(
 
 #[tauri::command]
 pub fn cancel_scan(state: State<'_, AppState>) {
-    state.cancel_scan();
+    state.cancel();
 }
 
 #[tauri::command(async)]
@@ -260,22 +323,147 @@ pub fn load_suggestions(
         bytes: item.bytes,
         modified: tree.get(item.id).modified_unix_ms(),
     };
-    Ok(scan
-        .suggestions()
-        .iter()
-        .map(|suggestion| SuggestionCard {
+    let to_card = |suggestion: &Suggestion| {
+        let (moved, items): (Vec<Item>, Vec<Item>) =
+            suggestion.items.iter().partition(|i| scan.was_moved(i.id));
+        let moved: u64 = moved.iter().map(|item| item.bytes).sum();
+        (!items.is_empty()).then(|| SuggestionCard {
             rule: suggestion.rule,
             group: suggestion.rule.group(),
-            bytes: suggestion.bytes,
+            bytes: suggestion.bytes.saturating_sub(moved),
             deletable: suggestion.rule.is_deletable(),
             setting: suggestion.rule.setting(),
-            item_count: suggestion.items.len(),
-            items: page(&suggestion.items, 0, MAX_SUGGESTED_ITEMS)
+            item_count: items.len(),
+            items: page(&items, 0, MAX_SUGGESTED_ITEMS)
                 .iter()
                 .map(to_item)
                 .collect(),
         })
-        .collect())
+    };
+    Ok(scan.suggestions().iter().filter_map(to_card).collect())
+}
+
+/// Collects what the user selected for one last look. Moves nothing.
+#[tauri::command(async)]
+pub fn prepare_deletion(
+    state: State<'_, AppState>,
+    scan_id: u32,
+    ids: Vec<EntryId>,
+) -> CommandResult<Review> {
+    let scan = find_scan(&state, scan_id)?;
+    for id in &ids {
+        check_entry(&scan, *id)?;
+    }
+    let tree = &scan.result.tree;
+    let mut ids = without_nested(tree, &ids);
+    ids.retain(|id| !scan.was_moved(*id));
+    ids.sort_by_key(|id| std::cmp::Reverse(tree.get(*id).size_on_disk));
+    let items = ids.iter().map(|id| {
+        let is_in = |s: &&Suggestion| s.rule.is_deletable() && s.items.iter().any(|i| i.id == *id);
+        ReviewItem {
+            id: *id,
+            path: display_path(&tree.path(*id)),
+            bytes: tree.get(*id).size_on_disk,
+            is_folder: !tree.get(*id).is_file(),
+            rule: scan.suggestions().iter().find(is_in).map(|s| s.rule),
+            blocked: scan.blocked(*id),
+        }
+    });
+    let items: Vec<ReviewItem> = items.collect();
+
+    ids.retain(|id| scan.blocked(*id).is_none());
+    let (each, to_free) = space_to_free(tree, &ids);
+    let needed = |id: &EntryId| {
+        let entry = tree.get(*id);
+        entry.logical_size.max(entry.size_on_disk)
+    };
+    let bin = match Bin::of(&tree.path(FileTree::ROOT)) {
+        None => BinState::Missing,
+        Some(bin) if bin.has_room_for(ids.iter().map(needed).sum()) => BinState::Ready,
+        Some(_) => BinState::TooSmall,
+    };
+    let bytes = ids.iter().map(|id| tree.get(*id).size_on_disk).sum();
+    let planned = ids.iter().zip(each);
+    let planned = planned.map(|(id, to_free)| PlannedItem { id: *id, to_free });
+    let planned = planned.collect();
+    Ok(Review {
+        plan_id: state.set_plan(scan, planned),
+        items,
+        bytes,
+        to_free,
+        bin,
+    })
+}
+
+/// Moves exactly what the user has just reviewed and confirmed.
+#[tauri::command(async)]
+pub fn start_deletion(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plan_id: u32,
+    on_progress: Channel<DeletionProgress>,
+) -> CommandResult<DeletionResult> {
+    let running = state.begin().ok_or(CommandError::Busy)?;
+    let plan = state.take_plan(plan_id).ok_or(CommandError::Outdated)?;
+    let failed = |error: std::io::Error| CommandError::Failed(error.to_string());
+    let folder = settings::folder(&app).map_err(|error| CommandError::Failed(error.to_string()))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as i64);
+    let mut log = Log::open(&folder, now).map_err(failed)?;
+
+    let tree = &plan.scan.result.tree;
+    let mut mover = Mover::new(tree, plan.scan.incomplete(), &KnownPaths::detect());
+    let mut result = DeletionResult {
+        moved_count: 0,
+        moved_bytes: 0,
+        to_free: 0,
+        left: Vec::new(),
+    };
+    let total = plan.items.len();
+    for (done, item) in plan.items.iter().enumerate() {
+        // Fails only if the window is gone.
+        let _ = on_progress.send(DeletionProgress { done, total });
+        let path = display_path(&tree.path(item.id));
+        let bytes = tree.get(item.id).size_on_disk;
+        let moved = if running.cancel.is_cancelled() {
+            Err(LeftReason::Cancelled)
+        } else {
+            // Nothing is moved that could not be written down first.
+            let record = history::Item {
+                path: path.clone().into(),
+                bytes,
+                to_free: item.to_free,
+            };
+            match log.start(record) {
+                Err(_) => Err(LeftReason::NoHistory),
+                Ok(id) => {
+                    let moved = mover.move_to_bin(item.id, &running.cancel);
+                    // The start is on record, so the item can still be found.
+                    let _ = log.finish(id, &moved);
+                    moved
+                }
+            }
+        };
+        match moved {
+            Ok(_) => {
+                plan.scan.mark_moved(item.id);
+                result.moved_count += 1;
+                result.moved_bytes += bytes;
+                result.to_free += item.to_free;
+            }
+            Err(reason) => result.left.push(LeftItem { path, reason }),
+        }
+    }
+    Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn load_history(app: AppHandle) -> CommandResult<History> {
+    settings::folder(&app)
+        .map_err(|error| error.to_string())
+        .and_then(|folder| history::load(&folder, MAX_HISTORY).map_err(|error| error.to_string()))
+        .map_err(CommandError::Failed)
 }
 
 /// Opens a settings page. Takes a fixed choice, so the UI cannot run anything
@@ -350,6 +538,8 @@ fn to_row(scan: &Scan, id: EntryId) -> Row {
         counted_elsewhere: entry.counted_elsewhere,
         incomplete: scan.is_incomplete(id),
         file_count: entry.file_count,
+        blocked: scan.blocked(id),
+        moved: scan.was_moved(id),
     }
 }
 
@@ -372,6 +562,46 @@ mod tests {
             for key in keys {
                 assert_eq!(messages.matches(&format!("\"{key}\"")).count(), 2, "{key}");
             }
+        }
+    }
+
+    #[test]
+    fn every_reason_is_explained_in_both_languages() {
+        use reclaim_core::{LeftReason::*, Protection};
+        let messages = include_str!("../../src/messages.ts");
+        let blocked = [
+            Protection::Windows,
+            Protection::Programs,
+            Protection::Wsl,
+            Protection::AppModules,
+            Protection::Cloud,
+            Protection::SystemFolder,
+            Protection::Unknown,
+            Protection::Link,
+        ];
+        let left = [
+            Protected,
+            Changed,
+            Missing,
+            InUse,
+            AccessDenied,
+            NoBin,
+            BinFull,
+            UnsupportedPath,
+            Cancelled,
+            NoHistory,
+            Os(5),
+        ];
+        let blocked = blocked.map(|reason| {
+            let name = serde_json::to_value(reason).unwrap();
+            format!("blocked.{}", name.as_str().unwrap())
+        });
+        let left = left.map(|reason| {
+            let value = serde_json::to_value(reason).unwrap();
+            format!("left.{}", value["kind"].as_str().unwrap())
+        });
+        for key in blocked.iter().chain(&left) {
+            assert_eq!(messages.matches(&format!("\"{key}\"")).count(), 2, "{key}");
         }
     }
 

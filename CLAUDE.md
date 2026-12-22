@@ -20,6 +20,8 @@ cargo run --release --example scan -- "<folder>"
 
 - Never delete without confirmation. Never preselect an item.
 - Recycle Bin only. If an item cannot go there, leave it in place and warn.
+- Never use the shell delete APIs (`IFileOperation`, `SHFileOperation`) or crates built on
+  them. They can delete permanently without a warning, see `PLAN.md`.
 - Right before deleting, check that the item has not changed since the scan.
 - Enforce protection in `reclaim-core`, not only in the UI.
 - Never deletable: Windows system files, `Program Files`, WSL files, and `node_modules`

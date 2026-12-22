@@ -136,7 +136,7 @@ impl Rule {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Item {
     pub id: EntryId,
     /// For deletable rules, the space that deleting only this item would free.
@@ -231,7 +231,7 @@ pub fn suggestions(
 }
 
 /// Returns the real number of names of a file, or `None` if it is not known.
-type LinkCounter<'a> = &'a mut dyn FnMut(&FileTree, EntryId) -> Option<u32>;
+pub(crate) type LinkCounter<'a> = &'a mut dyn FnMut(&FileTree, EntryId) -> Option<u32>;
 
 fn find_suggestions(
     tree: &FileTree,
@@ -370,7 +370,6 @@ impl Finder<'_> {
         }
     }
 
-    /// Finds folders by what is in and next to them, wherever they are.
     /// Some people create the environment right in their project folder. Then
     /// the folder also holds their own files and must not be suggested.
     fn is_only_python_environment(&self, id: EntryId) -> bool {
@@ -396,6 +395,7 @@ impl Finder<'_> {
         })
     }
 
+    /// Finds folders by what is in and next to them, wherever they are.
     fn by_structure(&mut self) {
         // Parents come first, so nested matches are already taken.
         for (id, entry) in self.tree.iter() {
@@ -467,7 +467,7 @@ fn find_pattern(tree: &FileTree, pattern: &str) -> Vec<EntryId> {
 
 /// Space that deleting all of `ids` would free. Data that also has a name
 /// somewhere else stays on the disk, so it does not count.
-fn freed_bytes(tree: &FileTree, ids: &[EntryId], link_count: LinkCounter) -> u64 {
+pub(crate) fn freed_bytes(tree: &FileTree, ids: &[EntryId], link_count: LinkCounter) -> u64 {
     let mut freed = 0;
     // For files with several names: one of them, and how many are deleted.
     let mut shared: HashMap<u128, (EntryId, u32)> = HashMap::new();

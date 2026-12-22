@@ -9,26 +9,40 @@ use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
     ERROR_INVALID_FUNCTION, ERROR_INVALID_LEVEL, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES,
-    ERROR_NOT_SUPPORTED, ERROR_SUCCESS, GetLastError, INVALID_HANDLE_VALUE, SetLastError,
+    ERROR_NOT_SUPPORTED, ERROR_SUCCESS, GetLastError, INVALID_HANDLE_VALUE, LocalFree,
+    SetLastError,
 };
 use windows_sys::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_COMPRESSED, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SPARSE_FILE, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_EXTD_DIR_INFO, FILE_LIST_DIRECTORY,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileFullDirectoryInfo,
-    FileIdExtdDirectoryInfo, GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDrives,
-    GetVolumeInformationW, INVALID_FILE_SIZE, OPEN_EXISTING,
+    BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, ExtendedFileIdType, FILE_ATTRIBUTE_COMPRESSED,
+    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
+    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_SPARSE_FILE,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_NO_RECALL,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_128, FILE_ID_DESCRIPTOR,
+    FILE_ID_DESCRIPTOR_0, FILE_ID_EXTD_DIR_INFO, FILE_ID_INFO, FILE_LIST_DIRECTORY,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_RENAME_INFO, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STANDARD_INFO, FileAttributeTagInfo, FileBasicInfo,
+    FileFullDirectoryInfo, FileIdExtdDirectoryInfo, FileIdInfo, FileRenameInfo, FileStandardInfo,
+    GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, GetLogicalDrives,
+    GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
+    INVALID_FILE_SIZE, OPEN_EXISTING, OpenFileById, SetFileInformationByHandle,
 };
+use windows_sys::core::GUID;
 
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW,
-    RegOpenKeyExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
 };
-use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Profile, FOLDERID_Videos, SHCNE_DELETE, SHCNF_PATHW, SHChangeNotify,
+    SHGetKnownFolderPath, SHQUERYRBINFO, SHQueryRecycleBinW,
+};
 
 use crate::drives::DriveKind;
 
@@ -38,6 +52,9 @@ const DRIVE_FIXED: u32 = 3;
 
 /// Set on tags that stand for another location: junctions, symlinks, mount points.
 const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+
+const RECALL_ATTRIBUTES: u32 =
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
 
 const BUFFER_BYTES: usize = 64 * 1024;
 
@@ -65,11 +82,7 @@ impl RawEntry {
 
     /// Opening or listing this item may fetch data from a cloud provider.
     pub fn recalls_from_cloud(&self) -> bool {
-        self.attributes
-            & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN
-                | FILE_ATTRIBUTE_OFFLINE)
-            != 0
+        self.attributes & RECALL_ATTRIBUTES != 0
     }
 
     /// The directory listing may not match the real disk usage of these files.
@@ -210,16 +223,33 @@ pub fn volume_label(root: &Path) -> Option<String> {
 
 /// Folders of all registered Linux distributions, wherever they were moved to.
 pub fn wsl_locations() -> Vec<PathBuf> {
-    let path = to_wide(r"Software\Microsoft\Windows\CurrentVersion\Lxss".as_ref());
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Lxss";
+    values_of_subkeys(HKEY_CURRENT_USER, key, 0, "BasePath")
+}
+
+/// Folders of installed programs, as far as their installers recorded them.
+pub fn install_locations() -> Vec<PathBuf> {
+    let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+    [
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY),
+        (HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY),
+        (HKEY_CURRENT_USER, 0),
+    ]
+    .into_iter()
+    .flat_map(|(root, view)| values_of_subkeys(root, key, view, "InstallLocation"))
+    .collect()
+}
+
+/// Reads a path from every direct subkey that has one.
+fn values_of_subkeys(root: HKEY, key: &str, view: u32, value: &str) -> Vec<PathBuf> {
+    let (path, value) = (to_wide(key.as_ref()), to_wide(value.as_ref()));
     let mut key: HKEY = null_mut();
     // SAFETY: the path is null-terminated and `key` outlives the call.
-    if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, KEY_READ, &mut key) }
-        != ERROR_SUCCESS
+    if unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_READ | view, &mut key) } != ERROR_SUCCESS
     {
         return Vec::new();
     }
-    let value = to_wide("BasePath".as_ref());
-    let mut locations = Vec::new();
+    let mut paths = Vec::new();
     for index in 0.. {
         let mut name = [0u16; 256];
         let mut name_length = name.len() as u32;
@@ -254,24 +284,46 @@ pub fn wsl_locations() -> Vec<PathBuf> {
             )
         };
         if status == ERROR_SUCCESS {
-            locations.push(until_null(&data).into());
+            let text = until_null(&data).to_string_lossy().into_owned();
+            // Some installers write the path in quotes.
+            let text = text.trim().trim_matches('"');
+            if !text.is_empty() {
+                paths.push(text.into());
+            }
         }
     }
     // SAFETY: the key was opened above and is not used afterwards.
     unsafe { RegCloseKey(key) };
-    locations
+    paths
 }
 
 /// The Downloads folder, which users can move to another drive.
 pub fn downloads_folder() -> Option<PathBuf> {
+    known_folder(&FOLDERID_Downloads)
+}
+
+/// Desktop, Documents and similar folders, wherever they were moved to.
+pub fn personal_folders() -> Vec<PathBuf> {
+    [
+        &FOLDERID_Desktop,
+        &FOLDERID_Documents,
+        &FOLDERID_Downloads,
+        &FOLDERID_Music,
+        &FOLDERID_Pictures,
+        &FOLDERID_Videos,
+        &FOLDERID_Profile,
+    ]
+    .into_iter()
+    .filter_map(known_folder)
+    .collect()
+}
+
+fn known_folder(id: &GUID) -> Option<PathBuf> {
     let mut path: *mut u16 = null_mut();
     // SAFETY: on success Windows returns a null-terminated string that we free.
     unsafe {
-        let status = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, null_mut(), &mut path);
-        let folder = (status == 0 && !path.is_null()).then(|| {
-            let length = (0..).take_while(|i| *path.add(*i) != 0).count();
-            OsString::from_wide(std::slice::from_raw_parts(path, length)).into()
-        });
+        let status = SHGetKnownFolderPath(id, 0, null_mut(), &mut path);
+        let folder = (status == 0 && !path.is_null()).then(|| from_pointer(path).into());
         CoTaskMemFree(path.cast());
         folder
     }
@@ -299,6 +351,289 @@ pub fn link_count(path: &Path) -> Option<u32> {
         let mut info = BY_HANDLE_FILE_INFORMATION::default();
         (GetFileInformationByHandle(handle.as_raw_handle(), &mut info) != 0)
             .then_some(info.nNumberOfLinks)
+    }
+}
+
+/// What an open file or folder says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemInfo {
+    pub path: PathBuf,
+    attributes: u32,
+    reparse_tag: u32,
+    pub file_id: Option<u128>,
+    pub logical_size: u64,
+    pub created: i64,
+    pub modified: i64,
+}
+
+impl ItemInfo {
+    pub fn is_directory(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+    }
+
+    pub fn is_link(&self) -> bool {
+        self.attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            && self.reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0
+    }
+
+    pub fn recalls_from_cloud(&self) -> bool {
+        self.attributes & RECALL_ATTRIBUTES != 0
+    }
+}
+
+/// Opens the item itself, not what it links to. Never reads its content.
+/// `to_move` asks for the right to rename it.
+pub fn open_item(path: &Path, to_move: bool) -> Result<OwnedHandle, u32> {
+    let path = to_wide(path.as_os_str());
+    let access = FILE_READ_ATTRIBUTES | if to_move { DELETE } else { 0 };
+    // SAFETY: `path` is null-terminated. The returned handle is owned by us.
+    unsafe {
+        let handle = CreateFileW(
+            path.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL,
+            null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(last_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(handle))
+    }
+}
+
+/// Looks for an item by its id on the drive that `near` is on, wherever it is
+/// now. `None` if Windows does not give a clear answer.
+pub fn id_exists(near: &OwnedHandle, id: u128) -> Option<bool> {
+    let descriptor = FILE_ID_DESCRIPTOR {
+        dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32,
+        Type: ExtendedFileIdType,
+        Anonymous: FILE_ID_DESCRIPTOR_0 {
+            ExtendedFileId: FILE_ID_128 {
+                Identifier: id.to_le_bytes(),
+            },
+        },
+    };
+    // SAFETY: `near` is open and the descriptor matches its type. The returned
+    // handle is owned by us.
+    unsafe {
+        let handle = OpenFileById(
+            near.as_raw_handle(),
+            &descriptor,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_OPEN_NO_RECALL,
+        );
+        if handle != INVALID_HANDLE_VALUE {
+            drop(OwnedHandle::from_raw_handle(handle));
+            return Some(true);
+        }
+    }
+    // NTFS reports an id that is no longer used as an invalid parameter.
+    (last_error() == ERROR_INVALID_PARAMETER).then_some(false)
+}
+
+pub fn info(item: &OwnedHandle) -> Option<ItemInfo> {
+    let handle = item.as_raw_handle();
+    let mut basic = FILE_BASIC_INFO::default();
+    let mut standard = FILE_STANDARD_INFO::default();
+    let mut tag = FILE_ATTRIBUTE_TAG_INFO::default();
+    let mut id = FILE_ID_INFO::default();
+    let mut path = vec![0u16; 32_768];
+    // SAFETY: the handle is open and every output has the size that is passed.
+    unsafe {
+        let read = |class, output: *mut core::ffi::c_void, size: usize| {
+            GetFileInformationByHandleEx(handle, class, output, size as u32) != 0
+        };
+        let ok = read(FileBasicInfo, (&raw mut basic).cast(), size_of_val(&basic))
+            && read(
+                FileStandardInfo,
+                (&raw mut standard).cast(),
+                size_of_val(&standard),
+            )
+            && read(
+                FileAttributeTagInfo,
+                (&raw mut tag).cast(),
+                size_of_val(&tag),
+            );
+        let has_id = read(FileIdInfo, (&raw mut id).cast(), size_of_val(&id));
+        let length = GetFinalPathNameByHandleW(
+            handle,
+            path.as_mut_ptr(),
+            path.len() as u32,
+            FILE_NAME_NORMALIZED,
+        ) as usize;
+        if !ok || length == 0 || length >= path.len() {
+            return None;
+        }
+        Some(ItemInfo {
+            path: OsString::from_wide(&path[..length]).into(),
+            attributes: basic.FileAttributes,
+            reparse_tag: tag.ReparseTag,
+            file_id: has_id
+                .then(|| valid_id(u128::from_le_bytes(id.FileId.Identifier)))
+                .flatten(),
+            logical_size: standard.EndOfFile.max(0) as u64,
+            created: basic.CreationTime,
+            modified: basic.LastWriteTime,
+        })
+    }
+}
+
+/// Moves an open item to a new path on the same drive. Never copies, and fails
+/// if something is already there. `target` must be a full path starting with `\\?\`.
+pub fn rename_open(item: &OwnedHandle, target: &Path) -> Result<(), u32> {
+    let name: Vec<u16> = target.as_os_str().encode_wide().collect();
+    let name_at = offset_of!(FILE_RENAME_INFO, FileName);
+    let size = name_at + (name.len() + 1) * size_of::<u16>();
+    // u64 gives the alignment that the structure needs.
+    let mut buffer = vec![0u64; size.max(size_of::<FILE_RENAME_INFO>()).div_ceil(8)];
+    // SAFETY: the buffer is zeroed, aligned and large enough for the structure
+    // with the whole name. Zero in the other fields means "do not replace".
+    let ok = unsafe {
+        let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
+        (*info).FileNameLength = (name.len() * size_of::<u16>()) as u32;
+        let to = info.cast::<u8>().add(name_at).cast::<u16>();
+        std::ptr::copy_nonoverlapping(name.as_ptr(), to, name.len());
+        SetFileInformationByHandle(
+            item.as_raw_handle(),
+            FileRenameInfo,
+            info.cast(),
+            size as u32,
+        )
+    };
+    if ok == 0 { Err(last_error()) } else { Ok(()) }
+}
+
+/// Root of the drive or mounted volume that holds `path`.
+pub fn volume_root(path: &Path) -> Option<PathBuf> {
+    let path = to_wide(path.as_os_str());
+    let mut root = [0u16; 1024];
+    // SAFETY: the path is null-terminated and the buffer size is correct.
+    let ok = unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) };
+    let root = PathBuf::from(until_null(&root));
+    (ok != 0).then_some(())?;
+    // The short form stops at 260 characters.
+    let shown = crate::tree::display_path(&root);
+    Some(PathBuf::from(format!(r"\\?\{shown}")))
+}
+
+/// Id of a volume as used in the registry, such as `{0000…}`.
+pub fn volume_guid(root: &Path) -> Option<String> {
+    let root = to_wide(crate::tree::display_path(root).as_ref());
+    let mut name = [0u16; 64];
+    // SAFETY: the path is null-terminated and the buffer size is correct.
+    let ok = unsafe {
+        GetVolumeNameForVolumeMountPointW(root.as_ptr(), name.as_mut_ptr(), name.len() as u32)
+    };
+    let name = String::from_utf16_lossy(&name);
+    (ok != 0).then_some(())?;
+    Some(name.get(name.find('{')?..=name.find('}')?)?.to_owned())
+}
+
+pub fn file_system(root: &Path) -> Option<String> {
+    let root = to_wide(root.as_os_str());
+    let mut name = [0u16; 64];
+    // SAFETY: the path is null-terminated and the buffer size is correct.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    (ok != 0).then(|| until_null(&name).to_string_lossy().into_owned())
+}
+
+/// Bytes in the current user's Recycle Bin on one drive.
+pub fn recycle_bin_size(root: &Path) -> Option<u64> {
+    let root = to_wide(crate::tree::display_path(root).as_ref());
+    let mut info = SHQUERYRBINFO {
+        cbSize: size_of::<SHQUERYRBINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the path is null-terminated and `info` has its size set.
+    let status = unsafe { SHQueryRecycleBinW(root.as_ptr(), &mut info) };
+    let size = info.i64Size;
+    (status == 0).then(|| u64::try_from(size).ok()).flatten()
+}
+
+/// Lets open File Explorer windows update.
+pub fn notify_moved(path: &OsStr) {
+    let path = to_wide(path);
+    // SAFETY: the path is null-terminated, as SHCNF_PATHW requires.
+    unsafe {
+        SHChangeNotify(
+            SHCNE_DELETE as i32,
+            SHCNF_PATHW,
+            path.as_ptr().cast(),
+            null(),
+        );
+    }
+}
+
+/// Security id of the current user, which names their folder in the bin.
+pub fn user_sid() -> Option<String> {
+    let mut token = null_mut();
+    // SAFETY: outputs outlive the calls, and handle and string are released.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return None;
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        let mut buffer = [0u64; 32];
+        let mut length = 0;
+        let ok = GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            buffer.as_mut_ptr().cast(),
+            size_of_val(&buffer) as u32,
+            &mut length,
+        );
+        let mut text: *mut u16 = null_mut();
+        let user = buffer.as_ptr().cast::<TOKEN_USER>();
+        if ok == 0 || ConvertSidToStringSidW((*user).User.Sid, &mut text) == 0 {
+            return None;
+        }
+        let sid = from_pointer(text).to_string_lossy().into_owned();
+        LocalFree(text.cast());
+        Some(sid)
+    }
+}
+
+pub fn registry_number(root: HKEY, key: &str, value: &str) -> Option<u32> {
+    let (key, value) = (to_wide(key.as_ref()), to_wide(value.as_ref()));
+    let mut number = 0u32;
+    let mut size = size_of::<u32>() as u32;
+    // SAFETY: the names are null-terminated and `size` matches the output.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut number).cast(),
+            &mut size,
+        )
+    };
+    (status == ERROR_SUCCESS).then_some(number)
+}
+
+/// # Safety
+/// `text` must point to a null-terminated string.
+unsafe fn from_pointer(text: *const u16) -> OsString {
+    unsafe {
+        let length = (0..).take_while(|i| *text.add(*i) != 0).count();
+        OsString::from_wide(std::slice::from_raw_parts(text, length))
     }
 }
 
