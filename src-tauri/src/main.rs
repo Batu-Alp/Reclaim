@@ -1,0 +1,31 @@
+// Prevents an extra console window in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+mod settings;
+mod state;
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(state::AppState::default())
+        .setup(|app| {
+            let folder = settings::folder(app.handle())?;
+            settings::Settings::load(&folder).apply(app.handle());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::load_settings,
+            commands::save_settings,
+            commands::list_drives,
+            commands::pick_folder,
+            commands::start_scan,
+            commands::cancel_scan,
+            commands::query_entries,
+            commands::folder_trail,
+            commands::skipped_locations,
+            commands::reveal_in_explorer,
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Reclaim");
+}

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The window only uses the commands defined in this app",
+  "windows": ["main"],
+  "permissions": []
+}

@@ -1,0 +1,134 @@
+// Typed access to the commands in src-tauri/src/commands.rs.
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+export const themes = ["system", "light", "dark"] as const;
+
+export interface Settings {
+  /** `null` follows the Windows language. */
+  language: "en" | "tr" | null;
+  theme: (typeof themes)[number];
+}
+
+export interface Drive {
+  path: string;
+  label: string;
+  kind: "fixed" | "removable";
+  totalBytes: number;
+  freeBytes: number;
+}
+
+export interface Progress {
+  files: number;
+  directories: number;
+  sizeOnDisk: number;
+}
+
+export interface Summary {
+  scanId: number;
+  path: string;
+  sizeOnDisk: number;
+  fileCount: number;
+  skippedCount: number;
+  drive: Drive | null;
+}
+
+export const categories = [
+  "video",
+  "image",
+  "audio",
+  "document",
+  "archive",
+  "diskImage",
+  "program",
+  "other",
+] as const;
+export type Category = (typeof categories)[number];
+
+export type SortKey = "size" | "name" | "modified";
+
+export interface Sort {
+  key: SortKey;
+  descending: boolean;
+}
+
+export interface Filter {
+  category?: Category;
+  minSizeOnDisk?: number;
+  modifiedAfter?: number;
+  modifiedBefore?: number;
+}
+
+export type View = { kind: "children"; parent: number } | { kind: "files" } | { kind: "folders" };
+
+export interface Query {
+  view: View;
+  filter: Filter;
+  sort: Sort;
+}
+
+export interface Row {
+  id: number;
+  name: string;
+  location: string;
+  kind: "file" | "cloudFile" | "directory" | "link" | "excluded";
+  sizeOnDisk: number;
+  modified: number;
+  countedElsewhere: boolean;
+  incomplete: boolean;
+  fileCount: number;
+}
+
+export interface Page<T> {
+  total: number;
+  rows: T[];
+}
+
+export interface Crumb {
+  id: number;
+  name: string;
+  sizeOnDisk: number;
+}
+
+export interface Skipped {
+  path: string;
+  reason: { kind: "accessDenied" | "cloudOnly" | "vanished" } | { kind: "os"; code: number };
+}
+
+export interface CommandError {
+  kind: "cancelled" | "busy" | "outdated" | "failed";
+  message?: string;
+}
+
+export const ROOT_ID = 0;
+
+export const loadSettings = () => invoke<Settings>("load_settings");
+export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
+
+export const listDrives = () => invoke<Drive[]>("list_drives");
+export const pickFolder = () => invoke<string | null>("pick_folder");
+export const cancelScan = () => invoke<void>("cancel_scan");
+
+export function startScan(path: string, onProgress: (progress: Progress) => void) {
+  const channel = new Channel<Progress>();
+  channel.onmessage = onProgress;
+  return invoke<Summary>("start_scan", { path, onProgress: channel });
+}
+
+export const queryEntries = (scanId: number, query: Query, offset: number, limit: number) =>
+  invoke<Page<Row>>("query_entries", { scanId, query, offset, limit });
+
+export const folderTrail = (scanId: number, id: number) =>
+  invoke<Crumb[]>("folder_trail", { scanId, id });
+
+export const skippedLocations = (scanId: number, offset: number, limit: number) =>
+  invoke<Page<Skipped>>("skipped_locations", { scanId, offset, limit });
+
+export const revealInExplorer = (scanId: number, id: number) =>
+  invoke<void>("reveal_in_explorer", { scanId, id });
+
+export function toCommandError(error: unknown): CommandError {
+  if (typeof error === "object" && error !== null && "kind" in error) {
+    return error as CommandError;
+  }
+  return { kind: "failed", message: String(error) };
+}

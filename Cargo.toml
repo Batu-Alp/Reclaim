@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/reclaim-core"]
+members = ["crates/reclaim-core", "src-tauri"]
 resolver = "3"
 
 [workspace.package]
