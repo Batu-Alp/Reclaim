@@ -21,11 +21,15 @@ nothing is ever deleted permanently.
 
 - **Scan** a whole drive or a single folder, without administrator rights.
 - **Explore** the results as a list or a map, or go straight to the largest files and folders.
+- **Search** files and folders by name, and filter them by size, type or date.
 - **Suggestions** in three groups: safe to delete, your call, and don't touch.
 - **Delete** in clear steps: select, review, confirm. Items go to the Recycle Bin.
 - **History** of everything that was moved, and whether its space is free by now.
 - **Settings** for language (English and Turkish), light or dark theme, excluded folders,
   and snow.
+
+Shortcuts: `Ctrl+F` searches by name, `F5` scans the same place again, and `Backspace` goes
+up one folder.
 
 | Suggestions with explanations | Review before anything moves |
 |---|---|

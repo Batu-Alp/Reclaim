@@ -74,13 +74,37 @@ fn filters_by_category_size_and_date() {
     };
     let old_video = Filter {
         modified_before: Some(days_ago(365)),
-        ..category
+        ..category.clone()
     };
 
     assert_eq!(names(&tree, &filtered(category)), ["movie.mp4", "Clip.MP4"]);
     assert_eq!(names(&tree, &filtered(size)), ["movie.mp4", "archive.zip"]);
     assert_eq!(names(&tree, &filtered(recent)), ["archive.zip", "Clip.MP4"]);
     assert_eq!(names(&tree, &filtered(old_video)), ["movie.mp4"]);
+}
+
+#[test]
+fn finds_part_of_a_name_in_any_case() {
+    let dir = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    for name in ["İstanbul.JPG", "ISPARTA.txt", "ılık.txt"] {
+        fs::write(dir.path().join(name), name).unwrap();
+    }
+    let options = ScanOptions::default();
+    let result = scan(dir.path(), &options, &CancelToken::new(), |_| {}).unwrap();
+    let count = |name: &str| {
+        let name = Some(name.to_owned());
+        let filter = Filter {
+            name,
+            ..Filter::default()
+        };
+        result.tree.query(&filtered(filter)).len()
+    };
+    assert_eq!(count("istanbul.jpg"), 1);
+    assert_eq!(count("İSTAN"), 1);
+    assert_eq!(count("ısparta"), 1);
+    assert_eq!(count("ILIK"), 1);
+    assert_eq!(count(".TXT"), 2);
+    assert_eq!(count("ankara"), 0);
 }
 
 #[test]

@@ -34,9 +34,11 @@ pub struct Sort {
 }
 
 /// Unset fields match everything. Times are milliseconds since 1970.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Filter {
+    /// Part of the name. Upper and lower case are the same.
+    pub name: Option<String>,
     /// Matches files only.
     pub category: Option<Category>,
     pub min_size_on_disk: Option<u64>,
@@ -45,6 +47,7 @@ pub struct Filter {
 }
 
 impl Filter {
+    /// Everything except the name, which `NameSearch` looks at.
     fn matches(&self, entry: &Entry) -> bool {
         self.min_size_on_disk
             .is_none_or(|min| entry.size_on_disk >= min)
@@ -60,7 +63,43 @@ impl Filter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Looks for part of a name. Keeps its memory, because a scan can hold
+/// hundreds of thousands of names.
+struct NameSearch {
+    wanted: String,
+    name: String,
+}
+
+impl NameSearch {
+    fn new(wanted: &str) -> Self {
+        let mut folded = String::new();
+        fold(wanted, &mut folded);
+        Self {
+            wanted: folded,
+            name: String::new(),
+        }
+    }
+
+    fn matches(&mut self, entry: &Entry) -> bool {
+        self.name.clear();
+        fold(&entry.name.to_string_lossy(), &mut self.name);
+        self.name.contains(&self.wanted)
+    }
+}
+
+/// Lower case for comparing. All forms of the letter i count as one, because
+/// Turkish pairs them differently: İ with i, and I with ı.
+fn fold(name: &str, folded: &mut String) {
+    for c in name.chars() {
+        match c {
+            'İ' | 'ı' => folded.push('i'),
+            _ if c.is_ascii() => folded.push(c.to_ascii_lowercase()),
+            _ => folded.extend(c.to_lowercase()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Query {
     pub view: View,
@@ -85,7 +124,12 @@ impl Query {
 impl FileTree {
     /// Ids of all matching entries in the requested order.
     pub fn query(&self, query: &Query) -> Vec<EntryId> {
-        let matching = |(id, entry): (EntryId, &Entry)| query.filter.matches(entry).then_some(id);
+        let mut name = query.filter.name.as_deref().map(NameSearch::new);
+        let matching = |(id, entry): (EntryId, &Entry)| {
+            let matches =
+                query.filter.matches(entry) && name.as_mut().is_none_or(|name| name.matches(entry));
+            matches.then_some(id)
+        };
         let mut ids: Vec<EntryId> = match query.view {
             View::Children { parent } => self.children(parent).filter_map(matching).collect(),
             View::Files => self

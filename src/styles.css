@@ -383,8 +383,13 @@ button.quiet {
   pointer-events: none;
 }
 
-.settings-body > button {
-  align-self: flex-end;
+.settings-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-foot button {
   min-width: 96px;
 }
 
@@ -549,6 +554,12 @@ main {
   gap: 24px;
   /* Room for the history and settings buttons. */
   padding-right: 84px;
+}
+
+.head-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 8px;
 }
 
 .results-head h1 {
@@ -740,6 +751,13 @@ main {
   pointer-events: none;
 }
 
+.filters input {
+  font: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -755,6 +773,7 @@ main {
   color: var(--muted);
 }
 
+.filters input,
 .filters select {
   color: var(--text);
   min-width: 160px;

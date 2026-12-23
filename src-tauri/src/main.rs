@@ -3,26 +3,46 @@
 
 mod commands;
 mod history;
+mod instance;
 mod settings;
 mod state;
+mod window;
 
-use tauri::Emitter;
+use instance::FirstInstance;
+use tauri::{Emitter, Manager, WindowEvent};
 
 fn main() {
+    // Development runs next to an installed copy.
+    let first = if cfg!(debug_assertions) {
+        None
+    } else {
+        match FirstInstance::claim() {
+            None => return,
+            first => first,
+        }
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(state::AppState::default())
-        .setup(|app| {
+        .setup(move |app| {
             let folder = settings::folder(app.handle())?;
             settings::Settings::load(&folder).apply(app.handle());
+            if let Some(first) = first {
+                first.listen(app.handle().clone());
+            }
+            if let Some(main) = app.get_webview_window("main") {
+                window::restore(&main, &folder)?;
+            }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(|window, event| match event {
             // The web page cannot tell on its own that it is minimized.
             // A minimized window has no size.
-            if let tauri::WindowEvent::Resized(size) = event {
+            WindowEvent::Resized(size) => {
                 let _ = window.emit("minimized", size.width == 0 || size.height == 0);
             }
+            WindowEvent::CloseRequested { .. } => window::remember(window),
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::load_settings,

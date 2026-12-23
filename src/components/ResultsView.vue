@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowReactive, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, shallowRef } from "vue";
 import {
   folderTrail,
   queryEntries,
@@ -17,6 +17,7 @@ import {
 } from "../api";
 import { formatDate, formatNumber, formatSize, t } from "../i18n";
 import type { MessageKey } from "../messages";
+import { isDialogOpen, isTyping } from "../shortcuts";
 import DeleteDialog from "./DeleteDialog.vue";
 import EntryIcon from "./EntryIcon.vue";
 import FilterBar from "./FilterBar.vue";
@@ -25,7 +26,7 @@ import TreemapView from "./TreemapView.vue";
 import VirtualList from "./VirtualList.vue";
 
 const props = defineProps<{ summary: Summary }>();
-const emit = defineEmits<{ newScan: []; error: [error: unknown] }>();
+const emit = defineEmits<{ newScan: []; rescan: []; error: [error: unknown] }>();
 
 type ListTab = "explore" | "files" | "folders";
 type Tab = ListTab | "suggestions" | "skipped";
@@ -57,6 +58,8 @@ const trail = shallowRef<Crumb[]>([
   { id: ROOT_ID, name: props.summary.path, sizeOnDisk: props.summary.sizeOnDisk },
 ]);
 const folder = computed(() => trail.value[trail.value.length - 1]!);
+
+const filterBar = ref<InstanceType<typeof FilterBar>>();
 
 /** Always starts empty. Only the user adds something. */
 const selected = shallowReactive(new Set<number>());
@@ -119,6 +122,25 @@ async function openFolder(id: number) {
   }
 }
 
+async function search() {
+  if (tab.value !== "files" && tab.value !== "folders") tab.value = "files";
+  await nextTick();
+  filterBar.value?.focus();
+}
+
+function onKey(event: KeyboardEvent) {
+  if (event.ctrlKey && !event.altKey && event.key.toLowerCase() === "f") {
+    // The search of the browser engine would only see the rows on screen.
+    event.preventDefault();
+    if (!isDialogOpen()) search();
+  } else if (event.key === "Backspace" && tab.value === "explore") {
+    const above = trail.value.at(-2);
+    if (above && !isDialogOpen() && !isTyping(event)) openFolder(above.id);
+  }
+}
+onMounted(() => window.addEventListener("keydown", onKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+
 function reveal(id: number) {
   revealInExplorer(props.summary.scanId, id).catch((error) => emit("error", error));
 }
@@ -168,7 +190,10 @@ function skipReason({ reason }: Skipped): string {
           }}
         </p>
       </div>
-      <button type="button" @click="emit('newScan')">{{ t("results.new") }}</button>
+      <div class="head-actions">
+        <button type="button" title="F5" @click="emit('rescan')">{{ t("results.rescan") }}</button>
+        <button type="button" @click="emit('newScan')">{{ t("results.new") }}</button>
+      </div>
     </div>
     <p v-if="gap" class="note">
       {{
@@ -244,7 +269,7 @@ function skipReason({ reason }: Skipped): string {
           </button>
         </div>
       </div>
-      <FilterBar v-else :key="tab" v-model="filters[tab]" :files="tab === 'files'" />
+      <FilterBar v-else ref="filterBar" :key="tab" v-model="filters[tab]" :files="tab === 'files'" />
 
       <TreemapView
         v-if="tab === 'explore' && asMap"
