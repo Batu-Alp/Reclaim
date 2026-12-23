@@ -359,6 +359,73 @@ it("leaves excluded folders out of the next scan", async () => {
   await vi.waitFor(() => expect(savedSettings().excluded).toEqual([]));
 });
 
+const press = (key: string, init: KeyboardEventInit = {}, target: EventTarget = window) => {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+};
+const scans = () => calls.filter((command) => command === "start_scan").length;
+
+it("searches by name from the keyboard and keeps the text per tab", async () => {
+  await openResults();
+  expect(press("f", { ctrlKey: true }).defaultPrevented).toBe(true);
+  const field = () => host.querySelector<HTMLInputElement>("input[name=name]")!;
+  await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+  field().value = " BIRTH ";
+  field().dispatchEvent(new Event("input"));
+  await vi.waitFor(() => expect(rowNames()).toEqual(["birthday.mov"]));
+  button("Largest folders").click();
+  await vi.waitFor(() => expect(rowNames()).toContain("Videos"));
+  expect(field().value).toBe("");
+  button("Largest files").click();
+  await vi.waitFor(() => expect(field().value).toBe("BIRTH"));
+  button("Clear filters").click();
+  await vi.waitFor(() => expect(rowNames().length).toBeGreaterThan(1));
+});
+
+it("does not carry unfinished typing over to another tab", async () => {
+  await openResults();
+  button("Largest files").click();
+  await vi.waitFor(() => expect(host.querySelector("input[name=name]")).not.toBeNull());
+  const field = host.querySelector<HTMLInputElement>("input[name=name]")!;
+  field.value = "birth";
+  field.dispatchEvent(new Event("input"));
+  button("Largest folders").click();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(rowNames()).toContain("Videos");
+});
+
+it("scans the same place again with the button and F5, but not behind a dialog", async () => {
+  await openResults();
+  button("Scan again").click();
+  await see("Scanning C:\\");
+  // While scanning, F5 must still not reload the page.
+  expect(press("F5").defaultPrevented).toBe(true);
+  await see("New scan");
+  expect(scans()).toBe(2);
+  press("F5");
+  await see("Scanning C:\\");
+  await see("New scan");
+  expect(scans()).toBe(3);
+  button("Settings").click();
+  await see("Reclaim 0.1.0");
+  expect(press("F5").defaultPrevented).toBe(true);
+  expect(scans()).toBe(3);
+});
+
+it("goes up one folder with Backspace, but not while typing", async () => {
+  await openResults();
+  button("Users").click();
+  await see("Downloads");
+  press("Backspace");
+  await see("Program Files");
+  press("Backspace");
+  press("f", { ctrlKey: true });
+  await vi.waitFor(() => expect(host.querySelector("input[name=name]")).not.toBeNull());
+  press("Backspace", {}, host.querySelector("input[name=name]")!);
+  expect(host.querySelector("input[name=name]")).not.toBeNull();
+});
+
 it("snows only when it is turned on", async () => {
   // happy-dom has no canvas drawing.
   vi.stubGlobal("Path2D", class { moveTo() {} lineTo() {} });

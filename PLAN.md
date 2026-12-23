@@ -40,6 +40,9 @@ and aggregated treemap data.
   emptied. The app shows both numbers and never empties the bin itself.
 - **OneDrive**: deleting a synced file also deletes it from the cloud, so synced files
   are not deletable in the first version.
+- **One window**: a second start wakes the first one through a named event instead of
+  looking for its title, because an Explorer window can have the same title. The window
+  size is in its own file, because the UI replaces the settings as a whole.
 - **Privacy**: no network requests, telemetry or auto-update. History and settings are
   local JSON files.
 
@@ -53,6 +56,7 @@ and aggregated treemap data.
 | 4 | `feat/deletion-flow` | Deletion, changed-file and does-not-fit-in-bin tests pass in a fake folder. History works. |
 | 5 | `feat/treemap-and-snow` | Treemap works. Settings gain snow mode (off by default) and excluded folders. Snow pauses when minimized, on battery, or when Windows animations are off. |
 | 6 | `chore/release-setup` | English and Turkish README and an installer that needs no admin rights are ready. No CI: the checks run locally. |
+| 7 | `feat/search-and-rescan` | Search by name, scanning again, shortcuts, version number, a single window that remembers its size, and scan activity on the taskbar work. |
 
 ## Out of scope
 

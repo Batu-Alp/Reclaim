@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef } from "vue";
+import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { cancelScan, startScan, toCommandError, type Progress, type Summary } from "./api";
 import HistoryDialog from "./components/HistoryDialog.vue";
 import HomeView from "./components/HomeView.vue";
@@ -9,16 +9,20 @@ import SettingsDialog from "./components/SettingsDialog.vue";
 import SnowLayer from "./components/SnowLayer.vue";
 import { t } from "./i18n";
 import { settings } from "./settings";
+import { isDialogOpen } from "./shortcuts";
 
 const scanningPath = ref<string>();
 const progress = shallowRef<Progress>({ files: 0, directories: 0, sizeOnDisk: 0 });
 const summary = shallowRef<Summary>();
+/** As it was chosen. The path in the summary is only for reading. */
+let lastPath = "";
 const errorText = ref("");
 const settingsOpen = ref(false);
 const historyOpen = ref(false);
 
 async function scan(path: string) {
   if (scanningPath.value !== undefined) return;
+  lastPath = path;
   errorText.value = "";
   summary.value = undefined;
   progress.value = { files: 0, directories: 0, sizeOnDisk: 0 };
@@ -31,6 +35,16 @@ async function scan(path: string) {
     scanningPath.value = undefined;
   }
 }
+
+function onKey(event: KeyboardEvent) {
+  const reload = event.key === "F5" || (event.ctrlKey && event.key.toLowerCase() === "r");
+  if (!reload) return;
+  // The browser engine would reload the page and lose the results.
+  event.preventDefault();
+  if (summary.value && !event.repeat && !isDialogOpen()) scan(lastPath);
+}
+onMounted(() => window.addEventListener("keydown", onKey));
+onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
 
 function showError(raw: unknown) {
   const error = toCommandError(raw);
@@ -89,6 +103,7 @@ function showError(raw: unknown) {
         :key="summary.scanId"
         :summary="summary"
         @new-scan="summary = undefined"
+        @rescan="scan(lastPath)"
         @error="showError"
       />
       <HomeView v-else @scan="scan" @error="showError" />

@@ -58,6 +58,8 @@ export interface Sort {
 }
 
 export interface Filter {
+  /** Part of the name, in any case. */
+  name?: string;
   category?: Category;
   minSizeOnDisk?: number;
   modifiedAfter?: number;

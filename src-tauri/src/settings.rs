@@ -3,8 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 const FILE_NAME: &str = "settings.json";
 
@@ -36,20 +37,12 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// A missing or damaged file gives the defaults, so the app always starts.
     pub fn load(folder: &Path) -> Self {
-        fs::read(folder.join(FILE_NAME))
-            .ok()
-            .and_then(|json| serde_json::from_slice(&json).ok())
-            .unwrap_or_default()
+        load_json(folder, FILE_NAME)
     }
 
-    /// Replaces the file in one step, so a crash cannot leave half of it.
     pub fn save(&self, folder: &Path) -> io::Result<()> {
-        fs::create_dir_all(folder)?;
-        let temporary = folder.join(format!("{FILE_NAME}.tmp"));
-        fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
-        fs::rename(temporary, folder.join(FILE_NAME))
+        save_json(folder, FILE_NAME, self)
     }
 
     /// Applies the theme to the window itself, including the title bar.
@@ -62,8 +55,24 @@ impl Settings {
     }
 }
 
-pub fn folder(app: &AppHandle) -> tauri::Result<PathBuf> {
+pub fn folder<R: Runtime>(app: &impl Manager<R>) -> tauri::Result<PathBuf> {
     app.path().app_config_dir()
+}
+
+/// A missing or damaged file gives the defaults, so the app always starts.
+pub fn load_json<T: DeserializeOwned + Default>(folder: &Path, name: &str) -> T {
+    fs::read(folder.join(name))
+        .ok()
+        .and_then(|json| serde_json::from_slice(&json).ok())
+        .unwrap_or_default()
+}
+
+/// Replaces the file in one step, so a crash cannot leave half of it.
+pub fn save_json(folder: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let temporary = folder.join(format!("{name}.tmp"));
+    fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
+    fs::rename(temporary, folder.join(name))
 }
 
 #[cfg(test)]

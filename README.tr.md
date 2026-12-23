@@ -21,10 +21,14 @@ senindir ve hiçbir şey kalıcı olarak silinmez.
 
 - **Tarama:** Yönetici izni olmadan bütün bir diski ya da tek bir klasörü tarar.
 - **Sonuçlar:** Liste ya da harita olarak gezilir. En büyük dosya ve klasörler ayrıca listelenir.
+- **Arama:** Dosya ve klasörleri ada göre arar, boyut, tür ve tarihe göre filtreler.
 - **Öneriler:** Üç grupta gösterilir: güvenli, sen karar ver ve dokunma.
 - **Silme:** Adımlar nettir: seç, gözden geçir, onayla. Öğeler Geri Dönüşüm Kutusu'na gider.
 - **Geçmiş:** Taşınan her şeyi ve yerinin açılıp açılmadığını gösterir.
 - **Ayarlar:** Dil (Türkçe ve İngilizce), açık ya da koyu tema, hariç tutulan klasörler ve kar.
+
+Kısayollar: `Ctrl+F` ada göre arar, `F5` aynı yeri yeniden tarar, `Backspace` bir üst
+klasöre çıkar.
 
 | Açıklamalı öneriler | Taşımadan önce son kontrol |
 |---|---|

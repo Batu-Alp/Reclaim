@@ -13,7 +13,8 @@ use reclaim_core::{
 };
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Manager, State, Window};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::history::{self, History, Log};
@@ -205,14 +206,41 @@ pub fn pick_folder(app: AppHandle) -> Option<String> {
     Some(folder.display().to_string())
 }
 
+/// Shows on the taskbar that a scan is running, until it is dropped.
+struct TaskbarActivity<'a>(&'a Window);
+
+impl<'a> TaskbarActivity<'a> {
+    fn start(window: &'a Window) -> Self {
+        // Nobody knows how much there is to scan until it is done.
+        set_taskbar(window, ProgressBarStatus::Indeterminate);
+        Self(window)
+    }
+}
+
+impl Drop for TaskbarActivity<'_> {
+    fn drop(&mut self) {
+        set_taskbar(self.0, ProgressBarStatus::None);
+    }
+}
+
+fn set_taskbar(window: &Window, status: ProgressBarStatus) {
+    // Only decoration, so a failure does not matter.
+    let _ = window.set_progress_bar(ProgressBarState {
+        status: Some(status),
+        progress: None,
+    });
+}
+
 #[tauri::command(async)]
 pub fn start_scan(
+    window: Window,
     state: State<'_, AppState>,
     path: PathBuf,
     excluded: Vec<PathBuf>,
     on_progress: Channel<Progress>,
 ) -> CommandResult<Summary> {
     let running = state.begin_scan().ok_or(CommandError::Busy)?;
+    let _activity = TaskbarActivity::start(&window);
     let result = scan(
         &path,
         &ScanOptions { excluded },

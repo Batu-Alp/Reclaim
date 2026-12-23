@@ -163,6 +163,9 @@ const suggestions: Suggestion[] = [
   },
 ];
 
+/** Like the search in Rust: every form of the letter i is the same. */
+const fold = (name: string) => name.replace(/[İIı]/g, "i").toLowerCase();
+
 function runQuery({ view, filter, sort }: Query): Entry[] {
   const inView = (e: Entry) => {
     if (view.kind === "children") return e.parent === view.parent;
@@ -175,6 +178,7 @@ function runQuery({ view, filter, sort }: Query): Entry[] {
     .filter(
       (e) =>
         inView(e) &&
+        (!filter.name || fold(e.name).includes(fold(filter.name))) &&
         (!filter.category || e.category === filter.category) &&
         e.sizeOnDisk >= (filter.minSizeOnDisk ?? 0) &&
         e.modified >= (filter.modifiedAfter ?? -Infinity) &&

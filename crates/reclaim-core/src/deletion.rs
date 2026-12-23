@@ -283,6 +283,12 @@ mod tests {
         Ok(())
     }
 
+    /// Two writes within one step of the Windows clock, up to 16 ms, get the same
+    /// date. Users are never that fast, but tests are.
+    fn wait_for_clock() {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+    }
+
     fn write(path: &Path, content: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
@@ -327,6 +333,7 @@ mod tests {
             write(&folder.join("a.txt"), "1");
             write(&folder.join(r"sub\b.txt"), "b");
             let scan = scan_folder(dir.path());
+            wait_for_clock();
             change(&folder);
             let result = move_item(&scan, &folder, &KnownPaths::default());
             assert_eq!(result, Err(LeftReason::Changed), "{name}");
@@ -341,6 +348,7 @@ mod tests {
         write(&changed, "1");
         write(&gone, "1");
         let scan = scan_folder(dir.path());
+        wait_for_clock();
         fs::write(&changed, "2").unwrap();
         fs::remove_file(&gone).unwrap();
         let known = KnownPaths::default();

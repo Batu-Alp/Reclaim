@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import { version } from "../../package.json";
 import { pickFolder, themes, type Settings } from "../api";
 import { locale, t } from "../i18n";
 import { changeSettings, settings } from "../settings";
@@ -136,9 +137,12 @@ function change(value: Partial<Settings>) {
         />
         <span id="snow-hint" class="muted">{{ snowHint }}</span>
       </label>
-      <button type="button" class="primary" @click="dialog!.close()">
-        {{ t("settings.close") }}
-      </button>
+      <div class="settings-foot">
+        <span class="muted">Reclaim {{ version }}</span>
+        <button type="button" class="primary" @click="dialog!.close()">
+          {{ t("settings.close") }}
+        </button>
+      </div>
     </div>
   </dialog>
 </template>
