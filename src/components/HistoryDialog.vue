@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref, shallowRef } from "vue";
-import { loadHistory, type History, type HistoryEntry } from "../api";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { loadHistory, openWindowsSetting, type History, type HistoryEntry } from "../api";
 import { formatDateTime, formatNumber, formatSize, t } from "../i18n";
 
 const emit = defineEmits<{ close: []; error: [error: unknown] }>();
@@ -8,15 +8,30 @@ const emit = defineEmits<{ close: []; error: [error: unknown] }>();
 const dialog = ref<HTMLDialogElement>();
 const history = shallowRef<History>();
 
-onMounted(async () => {
-  dialog.value!.showModal();
+const hasItemsInBin = computed(() =>
+  history.value?.entries.some((entry) => entry.status === "inBin"),
+);
+
+async function load() {
   try {
     history.value = await loadHistory();
   } catch (error) {
     emit("error", error);
     dialog.value?.close();
   }
+}
+
+onMounted(() => {
+  dialog.value!.showModal();
+  load();
+  // The user may come back from emptying the Recycle Bin.
+  window.addEventListener("focus", load);
 });
+onBeforeUnmount(() => window.removeEventListener("focus", load));
+
+function openBin() {
+  openWindowsSetting("recycleBin").catch((error) => emit("error", error));
+}
 
 function statusText({ status, reason }: HistoryEntry): string {
   if (!reason) return t(`history.${status}`);
@@ -63,6 +78,9 @@ function statusText({ status, reason }: HistoryEntry): string {
         <p class="muted">{{ t("history.explain") }}</p>
       </template>
       <div class="actions">
+        <button v-if="hasItemsInBin" type="button" @click="openBin">
+          {{ t("setting.recycleBin") }}
+        </button>
         <button type="button" class="primary" @click="dialog!.close()">
           {{ t("settings.close") }}
         </button>

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, shallowRef } from "vue";
 import {
   cancelScan,
+  openWindowsSetting,
   prepareDeletion,
   startDeletion,
   type DeletionProgress,
@@ -66,6 +67,10 @@ function stop() {
   cancelScan().catch((error) => emit("error", error));
 }
 
+function openBin() {
+  openWindowsSetting("recycleBin").catch((error) => emit("error", error));
+}
+
 const leftText = (reason: LeftReason) =>
   reason.kind === "os" ? t("left.os", { code: reason.code }) : t(`left.${reason.kind}`);
 </script>
@@ -107,6 +112,9 @@ const leftText = (reason: LeftReason) =>
         </template>
         <p v-if="result.movedCount > 0" class="muted">{{ t("delete.rescan") }}</p>
         <div class="actions">
+          <button v-if="result.movedCount > 0" type="button" @click="openBin">
+            {{ t("setting.recycleBin") }}
+          </button>
           <button type="button" class="primary" @click="dialog!.close()">
             {{ t("settings.close") }}
           </button>

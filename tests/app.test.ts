@@ -271,6 +271,8 @@ it("shows moved and freed space separately and says what stayed", async () => {
   expect(text()).toContain("Left in place: 1");
   expect(text()).toContain("In use by a program");
   expect(calls.filter((call) => call === "start_deletion")).toHaveLength(1);
+  button("Open Recycle Bin").click();
+  expect(calls.at(-1)).toBe("open_windows_setting");
 
   button("Done").click();
   await see("In the Recycle Bin");
@@ -280,6 +282,11 @@ it("shows moved and freed space separately and says what stayed", async () => {
   button("History").click();
   await see("In use by a program");
   expect(host.querySelectorAll(".history li")).toHaveLength(2);
+  button("Open Recycle Bin").click();
+  expect(calls.at(-1)).toBe("open_windows_setting");
+  // Coming back from the bin shows what is in it now.
+  window.dispatchEvent(new Event("focus"));
+  expect(calls.at(-1)).toBe("load_history");
 });
 
 it("keeps the dialog open until the move has finished", async () => {
